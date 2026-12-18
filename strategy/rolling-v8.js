@@ -8,7 +8,7 @@ export const DEFAULTS = Object.freeze({
   minHit: 0.52, minScore: 0.005, topK: 15, minCombos: 1,
   minVote: 0.60, atrPeriod: 14, regimePeriod: 100,
   minRatio: 0.5, maxRatio: 3.0, stopATR: 1.5,
-  htfPeriod: 50, scanMaxMs: 30000
+  htfPeriod: 50, minContractDurationMinutes: 5, scanMaxMs: 30000
 });
 
 const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
@@ -93,7 +93,7 @@ export function scanRollingV8(inputCandles, options = {}) {
     return { ok: false, reason: "VOLATILITY_REGIME_FILTER", ratio };
   }
 
-  const hMin = Math.max(1, o.hMin);
+  const hMin = Math.max(1, o.hMin, o.minContractDurationMinutes);
   const hMax = Math.min(o.hMax, Math.floor(N / 4));
   if (hMax < hMin) return { ok: false, reason: "HORIZON_RANGE_INVALID" };
   const horizons = hMax - hMin + 1;
