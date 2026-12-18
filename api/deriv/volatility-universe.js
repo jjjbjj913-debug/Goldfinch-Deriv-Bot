@@ -12,7 +12,7 @@ export default async function handler(req,res){
   if(m.error)return finish(502,{ok:false,reason:"DERIV_SYMBOL_DISCOVERY_ERROR",error:m.error.message});
   const all=Array.isArray(m.active_symbols)?m.active_symbols:[];
   const volatility=all.filter(x=>/volatility/i.test(String(x.display_name||""))||/^R_(10|25|50|75|100)$/.test(String(x.symbol||""))||/^1HZ(10|25|50|75|100)V$/.test(String(x.symbol||"")));
-  finish(200,{ok:true,source:"Deriv active_symbols",total_active_symbols:all.length,volatility_indices:volatility.map(x=>({symbol:x.symbol,name:x.display_name||x.symbol,market:x.market,submarket:x.submarket,exchange_is_open:x.exchange_is_open, symbol_type:x.symbol_type})),note:"Availability and contract eligibility must be verified per symbol before trading."});
+  finish(200,{ok:true,source:"Deriv active_symbols",total_active_symbols:all.length,sample_symbols:all.slice(0,30).map(x=>({symbol:x.symbol,name:x.display_name,market:x.market,submarket:x.submarket})),volatility_indices:volatility.map(x=>({symbol:x.symbol,name:x.display_name||x.symbol,market:x.market,submarket:x.submarket,exchange_is_open:x.exchange_is_open, symbol_type:x.symbol_type})),note:"Availability and contract eligibility must be verified per symbol before trading."});
  });
  ws.addEventListener("error",()=>finish(503,{ok:false,reason:"PUBLIC_WS_ERROR"}));
  ws.addEventListener("close",()=>{if(!done)finish(503,{ok:false,reason:"PUBLIC_WS_CLOSED"})});
