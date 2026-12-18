@@ -13,9 +13,9 @@ Goldfinch is a demo-only Deriv trading worker with a dashboard for session contr
 
 ## Current deployment
 
-The dashboard and API are hosted on Vercel; the Cloudflare Durable Object publishes a fresh heartbeat. The Deriv Options demo account is REST-authorized and the balance is readable. The read-only market adapter fetches 602 M1 candles and 50 closed M15 candles, confirms Gold CALL/PUT intraday contracts, and runs the rolling-v8 opposite-direction scanner. The Mini App displays the signal and proposal availability.
+The dashboard and API are hosted on Vercel; the Cloudflare Durable Object publishes a fresh heartbeat. A signed server-to-server bridge now carries a one-use Deriv demo OTP URL to a Vercel Node WebSocket function. The bridge successfully connected to the authorized demo Options account and read the balance. The read-only market adapter now requests up to 1,000 M1 candles and 51 M15 candles, confirms Gold CALL/PUT intraday contracts, and computes the rolling-v8 opposite-direction signal.
 
-**Execution remains locked:** the authenticated Options WebSocket handshake is currently failing, Deriv is rejecting proposals for the selected expiries during the current trading-hours window, and the news filter plus contract settlement lifecycle are not yet integrated. `trading_enabled` remains false and the engine remains STOPPED.
+**Execution remains locked:** at the latest check, Deriv rejected all 5–10 minute Gold CALL/PUT proposals because trading was unavailable during the current 21:00–23:59 window. The strategy signal was computed, but its matching proposal was unavailable. The news filter, durable risk enforcement, authenticated buy/contract lifecycle, settlement, and Start/Stop control routes are not yet integrated. `trading_enabled` remains false and the engine remains STOPPED.
 
 ## Remaining worker behavior
 
@@ -41,7 +41,8 @@ Do not put secret values in this repository or in client-side code.
 - [x] Deriv Options demo account is REST-authorized and balance is readable.
 - [x] Gold CALL/PUT intraday contracts and candle history are verified.
 - [x] Rolling-v8 signal is computed read-only and shown in the Mini App.
-- [ ] Authenticated Options connection is stable for execution and contract updates.
+- [x] Signed authenticated Options bridge can read the demo balance (one-shot diagnostic only).
+- [ ] Persistent authenticated execution/contract updates are implemented and stable.
 - [ ] A valid proposal is available for the selected direction and duration.
 - [ ] News filter, one-open-contract lock, USD 1 stake, 3-loss cooldown, and 4% session drawdown are enforced durably.
 - [ ] Proposal → buy → open-contract stream → early-profit exit/settlement is tested end-to-end.
