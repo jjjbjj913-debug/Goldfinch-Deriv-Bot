@@ -15,16 +15,22 @@ export class EngineSupervisor extends DurableObject{
    trading_enabled:false,real_trading_enabled:false,lock_reason:"STRATEGY_EXECUTION_AND_NEWS_FILTER_NOT_MIGRATED"};
  }
  async alarm(){let d;try{d=await this.probeDeriv();}catch{d={authorized:false,connected:false,reason:"DERIV_PROBE_ERROR"};}await this.ctx.storage.put("last_heartbeat",Date.now());await this.ctx.storage.put("deriv",d);await this.ctx.storage.setAlarm(Date.now()+30000);}
- async testBalanceWs(url){
-  return new Promise(resolve=>{
-   let done=false,opened=false;const ws=new WebSocket(url);
-   const finish=reason=>{if(done)return;done=true;clearTimeout(timer);try{ws.close(1000,"balance diagnostic complete");}catch{}resolve({connected:opened,balance:null,reason});};
-   const timer=setTimeout(()=>finish(opened?"WS_OPEN_NO_BALANCE":"WS_HANDSHAKE_TIMEOUT"),9000);
-   ws.addEventListener("open",()=>{opened=true;ws.send(JSON.stringify({balance:1,req_id:71001}));});
-   ws.addEventListener("message",e=>{let m;try{m=JSON.parse(e.data);}catch{return;}if(m?.error){finish("WS_BALANCE_API_ERROR_"+String(m.error.code||"UNKNOWN"));return;}if(m?.msg_type==="balance"||m?.balance){const b=m.balance||m,v=typeof b.balance==="number"?b.balance:null;if(v!==null&&!done){done=true;clearTimeout(timer);try{ws.close(1000,"balance received");}catch{}resolve({connected:true,balance:v,reason:"WS_AUTHENTICATED_BALANCE_RECEIVED"});}}});
-   ws.addEventListener("error",()=>finish(opened?"WS_ERROR_AFTER_OPEN":"WS_HANDSHAKE_ERROR"));
-   ws.addEventListener("close",e=>{if(!done)finish("WS_CLOSED_"+String(e.code||"UNKNOWN"));});
-  });
+ async testBridge(url){
+  const key=this.env.GOLDFINCH_CONTROL_KEY;
+  if(!key)return{connected:false,balance:null,reason:"BRIDGE_SECRET_NOT_CONFIGURED"};
+  const body=JSON.stringify({action:"balance",otp_url:url}),stamp=String(Date.now());
+  const cryptoKey=await crypto.subtle.importKey("raw",new TextEncoder().encode(key),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const signature=await crypto.subtle.sign("HMAC",cryptoKey,new TextEncoder().encode(stamp+"."+body));
+  const hex=Array.from(new Uint8Array(signature),b=>b.toString(16).padStart(2,"0")).join("");
+  try{
+   const r=await fetch("https://goldfinch-telegram-miniapp.vercel.app/api/deriv/bridge",{
+    method:"POST",headers:{"content-type":"application/json","x-goldfinch-timestamp":stamp,"x-goldfinch-signature":hex},
+    body,signal:AbortSignal.timeout(16000)
+   });
+   const result=await r.json();
+   return{connected:!!result.connected,balance:Number.isFinite(Number(result.balance))?Number(result.balance):null,
+    currency:result.currency||null,reason:result.reason||"BRIDGE_HTTP_"+r.status};
+  }catch{return{connected:false,balance:null,reason:"BRIDGE_REQUEST_FAILED"};}
  }
  async testMarketWs(){
   return new Promise(resolve=>{
@@ -84,7 +90,7 @@ export class EngineSupervisor extends DurableObject{
   try{
    const otp=await fetch("https://api.derivws.com/trading/v1/options/accounts/"+encodeURIComponent(demo.account_id)+"/otp",{method:"POST",headers,signal:AbortSignal.timeout(12000)});
    if(!otp.ok)auth.reason="OTP_HTTP_"+otp.status;
-   else{const o=await otp.json(),url=o?.data?.url;if(typeof url==="string"&&url.startsWith("wss://api.derivws.com/trading/v1/options/ws/demo?"))auth=await this.testBalanceWs(url);else auth.reason="OTP_URL_INVALID";}
+   else{const o=await otp.json(),url=o?.data?.url;if(typeof url==="string"&&url.startsWith("wss://api.derivws.com/trading/v1/options/ws/demo?"))auth=await this.testBridge(url);else auth.reason="OTP_URL_INVALID";}
   }catch{auth.reason="OTP_OR_WS_RUNTIME_ERROR";}
   let market={market_verified:false,market_reason:"MARKET_HTTP_NOT_CHECKED",candles_count:0,htf_candles_count:0,signal:null,strategy_reason:"MARKET_HTTP_NOT_CHECKED"};
   try{
