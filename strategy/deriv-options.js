@@ -6,7 +6,7 @@ export function buildProposalRequest(signal, underlyingSymbol, currency = "USD",
   if (!signal?.ok || ![-1, 1].includes(signal.executionDirection)) {
     throw new Error("A validated rolling-v8 signal is required");
   }
-  if (!/^[A-Z0-9_]{2,30}$/.test(String(underlyingSymbol || ""))) {
+  if (!/^[A-Za-z0-9_]{2,30}$/.test(String(underlyingSymbol || ""))) {
     throw new Error("A verified Deriv underlying symbol is required");
   }
   if (currency !== EXECUTION_LIMITS.currency) {
