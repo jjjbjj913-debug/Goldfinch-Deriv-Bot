@@ -136,7 +136,7 @@ function fetchMarket() {
       send({ active_symbols: "brief", req_id: ids.symbols });
       send({ contracts_for: GOLD, req_id: ids.contracts });
       send({
-        ticks_history: GOLD, count: 602, end: "latest",
+        ticks_history: GOLD, count: 1000, end: "latest",
         style: "candles", granularity: 60, req_id: ids.m1
       });
       send({
