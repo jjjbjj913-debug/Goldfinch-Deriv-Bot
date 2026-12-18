@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#07111d"><title>Goldfinch Engine</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#07111d;--panel:#101e2d;--line:#23384b;--muted:#91a4b8;--text:#edf5fc;--green:#25d695;--amber:#f6bd60;--red:#ff6878}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% -10%,#17334b 0,transparent 45%),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:620px;margin:auto;padding:18px 16px 36px}.top{display:flex;align-items:center;justify-content:space-between;margin:8px 0 22px}.brand{display:flex;gap:11px;align-items:center}.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#20d89a,#147b9b);display:grid;place-items:center;color:#04131b;font-weight:900;font-size:21px}.eyebrow{font-size:10px;letter-spacing:.17em;color:var(--green);font-weight:800}.brand h1{font-size:19px;margin:0}.chip{border:1px solid var(--line);border-radius:99px;padding:6px 10px;color:var(--muted);font-size:11px}
+.hero{background:linear-gradient(135deg,#112b3b,#102033);border:1px solid #24506a;border-radius:20px;padding:19px;margin-bottom:14px}.herohead{display:flex;justify-content:space-between;align-items:center;gap:10px}.hero h2{font-size:20px;margin:0}.status{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--amber)}.dot{width:8px;height:8px;border-radius:50%;background:var(--amber)}.sub{color:var(--muted);font-size:12px;margin:7px 0 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.stat,.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px}.stat small{color:var(--muted);font-size:11px}.stat strong{display:block;font-size:19px;margin-top:5px}.section{font-size:13px;margin:20px 2px 9px;color:#c6d5e2}.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.btn{border:0;border-radius:13px;padding:14px;font-weight:800;font-size:14px}.start{background:#174a3d;color:#8eeac6}.stop{background:#462630;color:#ff9ba6}.btn:disabled{opacity:.45}.notice{color:var(--muted);font-size:12px;line-height:1.5;margin-top:12px}.tabs{display:flex;gap:7px;margin:18px 0}.tab{flex:1;background:#0d1a28;border:1px solid var(--line);color:var(--muted);border-radius:12px;padding:10px 4px;font-size:12px}.tab.active{background:#153b3b;color:#8eeac6;border-color:#246a59}.panel p{margin:0;color:var(--muted);font-size:13px}.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}.row:last-child{border:0}.row span:first-child{color:var(--muted)}footer{text-align:center;color:#6e8398;font-size:10px;margin-top:22px}
+</style></head>
+<body><main>
+<header class="top"><div class="brand"><div class="logo">G</div><div><div class="eyebrow">GOLDFINCH ENGINE</div><h1>Trading control</h1></div></div><span class="chip">DEMO ONLY</span></header>
+<section class="hero"><div class="herohead"><h2>Trading session</h2><div class="status"><i class="dot" id="dot"></i><span id="worker">Checking worker</span></div></div><p class="sub" id="session">Session: STOPPED · Live heartbeat not yet verified</p></section>
+<div class="grid"><div class="stat"><small>ACCOUNT BALANCE</small><strong id="balance">Unavailable</strong></div><div class="stat"><small>TRADES OPENED</small><strong id="trades">—</strong></div><div class="stat"><small>SESSION MODE</small><strong>Demo</strong></div><div class="stat"><small>STAKE TARGET</small><strong>USD 1</strong></div></div>
+<div class="section">SESSION CONTROLS</div><div class="actions"><button class="btn start" id="start" disabled>Start demo</button><button class="btn stop" id="stop" disabled>Stop</button></div>
+<p class="notice" id="lock">Controls are locked until Telegram owner authentication, a persistent worker heartbeat and the Deriv demo connection are verified. No trades can be opened from this screen yet.</p>
+<nav class="tabs"><button class="tab active" data-tab="overview">Overview</button><button class="tab" data-tab="trades">Trades</button><button class="tab" data-tab="account">Account</button></nav>
+<section class="panel" id="overview"><div class="row"><span>Worker heartbeat</span><b id="heartbeat">Not verified</b></div><div class="row"><span>Trading state</span><b>STOPPED</b></div><div class="row"><span>Execution mode</span><b>DEMO_ONLY</b></div></section>
+<section class="panel" id="trades" hidden><p>Trade history will appear here after the worker publishes verified trade telemetry.</p></section>
+<section class="panel" id="account" hidden><p>Deriv demo account details will appear here after secure account verification.</p></section>
+<footer>GOLDFINCH · DEMO ENVIRONMENT · TRADING LOCKED</footer>
+</main>
+<script>
+(function(){
+ const tg=window.Telegram&&window.Telegram.WebApp;if(tg){tg.ready();tg.expand();try{tg.setHeaderColor('#07111d');tg.setBackgroundColor('#07111d')}catch(e){}}
+ document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));['overview','trades','account'].forEach(id=>document.getElementById(id).hidden=id!==b.dataset.tab)}));
+ async function refresh(){try{const r=await fetch('/api/deriv/health',{cache:'no-store'});if(!r.ok)throw Error('health unavailable');const d=await r.json();const online=!!d.worker_seen;document.getElementById('worker').textContent=online?'Worker heartbeat seen':'Worker offline';document.getElementById('dot').style.background=online?'var(--green)':'var(--amber)';document.getElementById('heartbeat').textContent=online?'Recent heartbeat':'NO_HEARTBEAT';document.getElementById('session').textContent='Session: '+(d.status||'STOPPED')+' · DEMO ONLY';}catch(e){document.getElementById('worker').textContent='Status unavailable';document.getElementById('heartbeat').textContent='Not verified';}}
+ refresh();setInterval(refresh,10000);
+})();
+</script></body></html>
