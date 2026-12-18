@@ -43,3 +43,18 @@ Do not put secret values in this repository or in client-side code.
 - [ ] Stop behavior and loss/drawdown guards are verified.
 
 **Important:** Until all checks pass, leave trading stopped. A successful build or boot log is not proof that the worker is healthy or that trades can be managed safely.
+
+
+## Telegram replacement dashboard
+
+The Telegram webhook lives at `/api/telegram/webhook` and supports `/start`, `/help`, `/status`, `/balance`, `/trades`, and `/stop`.
+
+Required encrypted Vercel Production variables:
+
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_OWNER_ID` (numeric Telegram user ID; initially discoverable from the bot's setup reply)
+- `TELEGRAM_WEBHOOK_SECRET` (Telegram webhook secret header value)
+
+The current handler is intentionally a safe control shell: status reports `NO_HEARTBEAT`, Start is locked, and Stop reports the session is already stopped. It does not place trades or claim to control a worker. A persistent worker and its authenticated control/status channel must be implemented and verified before enabling trading.
+
+To register the webhook after deployment, call Telegram's `setWebhook` Bot API from a private browser/session using the bot token and the deployed HTTPS URL ending in `/api/telegram/webhook`. Do not put the bot token in GitHub, source code, or chat.
