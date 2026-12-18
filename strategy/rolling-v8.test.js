@@ -25,7 +25,7 @@ test("rolling-v8 returns an opposite Deriv direction and supported duration", ()
   const htfCloses = Array.from({ length: 50 }, (_, i) => 2000 + i * 0.1);
   const result = scanRollingV8(sampleCandles(), {
     fMin: 2, fMax: 3, sMin: 3, sMax: 4, mMin: 1, mMax: 2,
-    hMin: 3, hMax: 4, targetMin: 0.1, targetMax: 0.2, targetStep: 0.1,
+    hMin: 5, hMax: 6, targetMin: 0.1, targetMax: 0.2, targetStep: 0.1,
     minFit: 2, minVal: 2, minTest: 1, minHit: 0.1, minScore: -100,
     minCombos: 1, topK: 5, htfCloses, scanMaxMs: 3000
   });
