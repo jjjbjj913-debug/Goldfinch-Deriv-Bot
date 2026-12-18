@@ -59,6 +59,7 @@ export function evaluateEntryGuards(state, now = Date.now()) {
     heartbeat: state?.heartbeatFresh === true,
     strategyVerified: state?.strategyVerified === true,
     marketVerified: state?.marketVerified === true,
+    proposalAvailable: state?.proposalAvailable === true,
     newsFilterReady: state?.newsFilterReady === true,
     explicitStart: state?.explicitStart === true,
     oneContract: Number(state?.openContracts || 0) < limits.maxOpenContracts,
