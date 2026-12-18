@@ -54,7 +54,7 @@ export function evaluateEntryGuards(state, now = Date.now()) {
   const limits = EXECUTION_LIMITS;
   const checks = {
     engineRunning: state?.status === "RUNNING" && state?.tradingEnabled === true,
-    demoOnly: state?.accountType === "demo" && state?.currency === limits.currency && state?.realTradingEnabled !== true,
+    demoOnly: state?.accountType === "demo" && state?.currency === limits.currency && state?.realTradingEnabled === false,
     demoConnection: state?.derivAuthorized === true && state?.derivConnected === true,
     heartbeat: state?.heartbeatFresh === true,
     strategyVerified: state?.strategyVerified === true,
