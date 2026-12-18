@@ -65,11 +65,12 @@ test("entry guards fail closed by default and require all gates", () => {
     status: "RUNNING", tradingEnabled: true, accountType: "demo", currency: "USD",
     realTradingEnabled: false, derivAuthorized: true, derivConnected: true,
     heartbeatFresh: true, strategyVerified: true, marketVerified: true,
-    newsFilterReady: true, explicitStart: true, openContracts: 0, balance: 100,
+    newsFilterReady: true, proposalAvailable: true, explicitStart: true, openContracts: 0, balance: 100,
     sessionStartBalance: 100, pauseUntil: 0, consecutiveLosses: 0
   };
   assert.equal(evaluateEntryGuards(state).allowed, true);
   assert.equal(evaluateEntryGuards({ ...state, realTradingEnabled: true }).allowed, false);
+  assert.equal(evaluateEntryGuards({ ...state, proposalAvailable: false }).allowed, false);
   assert.equal(evaluateEntryGuards({ ...state, balance: 95 }).allowed, false);
   assert.equal(EXECUTION_LIMITS.maxOpenContracts, 1);
 });
