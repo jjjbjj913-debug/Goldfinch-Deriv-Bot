@@ -8,14 +8,16 @@ Goldfinch is a demo-only Deriv trading worker with a dashboard for session contr
 - The session starts in `STOPPED` state.
 - No contract is purchased until the dashboard explicitly sends a Start command and the worker confirms a fresh heartbeat.
 - Demo stake target: USD 1.
-- Intended market: Gold (XAUUSD / Deriv symbol mapping must be verified against the live demo account before use).
+- Intended market: Gold (Deriv `frxXAUUSD` intraday CALL/PUT contracts; five-minute minimum confirmed by `contracts_for`).
 - Never commit API tokens, control keys, account credentials, or environment files.
 
 ## Current deployment
 
-The dashboard and API are hosted on Vercel. The worker process boots in the existing deployment, but its heartbeat has not been reliably sustained. A stable worker heartbeat and a verified Deriv demo connection are required before enabling session controls.
+The dashboard and API are hosted on Vercel; the Cloudflare Durable Object publishes a fresh heartbeat. The Deriv Options demo account is REST-authorized and the balance is readable. The read-only market adapter fetches 602 M1 candles and 50 closed M15 candles, confirms Gold CALL/PUT intraday contracts, and runs the rolling-v8 opposite-direction scanner. The Mini App displays the signal and proposal availability.
 
-## Planned worker behavior
+**Execution remains locked:** the authenticated Options WebSocket handshake is currently failing, Deriv is rejecting proposals for the selected expiries during the current trading-hours window, and the news filter plus contract settlement lifecycle are not yet integrated. `trading_enabled` remains false and the engine remains STOPPED.
+
+## Remaining worker behavior
 
 1. Maintain a continuous heartbeat independent of dashboard requests.
 2. Poll the control channel for Start and Stop commands.
@@ -35,12 +37,15 @@ Do not put secret values in this repository or in client-side code.
 
 ## Verification checklist
 
-- [ ] Worker stays alive and publishes heartbeat continuously.
-- [ ] Health endpoint reports a fresh heartbeat across multiple checks.
-- [ ] Worker authenticates to the intended Deriv demo account.
-- [ ] Balance and contract updates are received.
-- [ ] Start and Stop controls are tested with demo mode and USD 1 stake.
-- [ ] Stop behavior and loss/drawdown guards are verified.
+- [x] Worker publishes a fresh heartbeat across repeated checks.
+- [x] Deriv Options demo account is REST-authorized and balance is readable.
+- [x] Gold CALL/PUT intraday contracts and candle history are verified.
+- [x] Rolling-v8 signal is computed read-only and shown in the Mini App.
+- [ ] Authenticated Options connection is stable for execution and contract updates.
+- [ ] A valid proposal is available for the selected direction and duration.
+- [ ] News filter, one-open-contract lock, USD 1 stake, 3-loss cooldown, and 4% session drawdown are enforced durably.
+- [ ] Proposal → buy → open-contract stream → early-profit exit/settlement is tested end-to-end.
+- [ ] Start and Stop controls are tested in demo mode.
 
 **Important:** Until all checks pass, leave trading stopped. A successful build or boot log is not proof that the worker is healthy or that trades can be managed safely.
 
@@ -55,6 +60,6 @@ Required encrypted Vercel Production variables:
 - `TELEGRAM_OWNER_ID` (numeric Telegram user ID; initially discoverable from the bot's setup reply)
 - `TELEGRAM_WEBHOOK_SECRET` (Telegram webhook secret header value)
 
-The current handler is intentionally a safe control shell: status reports `NO_HEARTBEAT`, Start is locked, and Stop reports the session is already stopped. It does not place trades or claim to control a worker. A persistent worker and its authenticated control/status channel must be implemented and verified before enabling trading.
+The current handler is intentionally a safe control shell: it does not place trades or claim to control the engine. A persistent authenticated control/status channel and the execution lifecycle must be implemented and verified before enabling trading.
 
 To register the webhook after deployment, call Telegram's `setWebhook` Bot API from a private browser/session using the bot token and the deployed HTTPS URL ending in `/api/telegram/webhook`. Do not put the bot token in GitHub, source code, or chat.
