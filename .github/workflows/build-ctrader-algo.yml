@@ -1,4 +1,4 @@
-name: Build Goldfinch cTrader Algo
+name: Build Goldfinch cTrader Algos
 
 on:
   workflow_dispatch:
@@ -7,39 +7,56 @@ on:
       - ctrader-xauusd-cloud
     paths:
       - "ctrader/GoldfinchXAUUSD/**"
+      - "ctrader/GoldfinchTrial5Sec/**"
       - ".github/workflows/build-ctrader-algo.yml"
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  build-main:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
       - name: Set up .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-
-      - name: Restore dependencies
+      - name: Restore main bot
         run: dotnet restore ctrader/GoldfinchXAUUSD/GoldfinchXAUUSD.csproj
-
-      - name: Build cTrader algo
+      - name: Build main bot
         run: dotnet build ctrader/GoldfinchXAUUSD/GoldfinchXAUUSD.csproj --configuration Release --no-restore
-
-      - name: Locate generated algo
-        shell: bash
-        run: |
-          find ctrader/GoldfinchXAUUSD -type f -name '*.algo' -print
-          test -n "$(find ctrader/GoldfinchXAUUSD -type f -name '*.algo' -print -quit)"
-
-      - name: Upload .algo artifact
+      - name: Upload main .algo
         uses: actions/upload-artifact@v4
         with:
           name: GoldfinchXAUUSD-algo
           path: ctrader/GoldfinchXAUUSD/**/*.algo
+          if-no-files-found: error
+          retention-days: 14
+
+  build-trial:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore trial bot
+        run: dotnet restore ctrader/GoldfinchTrial5Sec/GoldfinchTrial5Sec.csproj
+      - name: Build trial bot
+        run: dotnet build ctrader/GoldfinchTrial5Sec/GoldfinchTrial5Sec.csproj --configuration Release --no-restore
+      - name: Verify trial .algo exists
+        shell: bash
+        run: |
+          find ctrader/GoldfinchTrial5Sec -type f -name '*.algo' -print
+          test -n "$(find ctrader/GoldfinchTrial5Sec -type f -name '*.algo' -print -quit)"
+      - name: Upload trial .algo
+        uses: actions/upload-artifact@v4
+        with:
+          name: Goldfinch-5-Second-Trial
+          path: ctrader/GoldfinchTrial5Sec/**/*.algo
           if-no-files-found: error
           retention-days: 14
