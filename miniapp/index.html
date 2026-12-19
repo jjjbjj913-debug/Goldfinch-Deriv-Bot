@@ -60,7 +60,55 @@ html{scroll-behavior:smooth}body{padding-bottom:calc(82px + env(safe-area-inset-
  }catch(e){const message=e&&e.name==='AbortError'?'Health request timed out':(e&&e.message?e.message:'Network or script error');el('worker').textContent='Dashboard refresh failed';el('heartbeat').textContent='Refresh failed';el('connection').textContent='Not verified';el('balance').textContent='Refresh failed';el('balanceUpdated').textContent=message+' · '+new Date().toLocaleTimeString();el('accountVerify').textContent='Health API unavailable';el('diagnostic').textContent=message;console.error('Goldfinch health refresh:',e);}}
  async function refreshUniverse(){try{const r=await fetch('/api/deriv/volatility-universe',{cache:'no-store'});const d=await r.json();const s=el('volatilitySelect');if(!d.ok)throw Error('discovery failed');const prior=s.value;s.innerHTML='';(d.volatility_indices||[]).forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.textContent=x.name+' ('+x.symbol+')';s.appendChild(o)});if(prior&&Array.from(s.options).some(o=>o.value===prior))s.value=prior;el('universeStatus').textContent=(d.volatility_indices||[]).length+' discovered';if(!s.options.length){s.innerHTML='<option value="">No indices discovered</option>';}}catch(e){el('universeStatus').textContent='Discovery unavailable';el('volatilitySelect').innerHTML='<option value="">Could not load markets</option>';}}
  async function refreshVolatility(){el('volatilityStatus').textContent='Legacy CALL/PUT probe disabled for Digit mode';el('volatilityQuotes').textContent='Digit scan below';}
- async function refreshDigitScan(){el('digitScanStatus').textContent='Scanning all markets…';el('digitMarkets').textContent='Discovering supported markets and sampling recent ticks…';try{const r=await fetch('/api/deriv/digit-scan?stake='+encodeURIComponent(el('digitStake').value||'1')+'&ts='+Date.now(),{cache:'no-store'});const d=await r.json();if(!d.ok)throw Error(d.reason||'scan unavailable');const host=el('digitMarkets');host.innerHTML='';const markets=d.markets||[];let eligible=0;for(let i=0;i<markets.length;i++){const m=markets[i],score=Number(m.signal_strength||0),hue=Math.round(score*1.2),tone='hsl('+hue+' 72% 48%)';if(m.even_available||m.odd_available)eligible++;const wrap=document.createElement('div');wrap.style.cssText='padding:11px;border:1px solid '+tone+'66;border-radius:12px;background:linear-gradient(100deg,hsl('+hue+' 55% 18% / .72),#0b1825 78%);';const top=document.createElement('div');top.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';const title=document.createElement('b');title.textContent=(i+1)+'. '+m.name+' · '+m.symbol;title.style.cssText='font-size:13px';const scoreEl=document.createElement('b');scoreEl.textContent=score+'/100';scoreEl.style.cssText='color:'+tone+';font-size:13px;white-space:nowrap';top.append(title,scoreEl);const track=document.createElement('div');track.style.cssText='height:5px;border-radius:99px;background:#23384b;margin:8px 0 7px;overflow:hidden';const fill=document.createElement('div');fill.style.cssText='height:100%;width:'+score+'%;border-radius:99px;background:linear-gradient(90deg,#20d88f,'+tone+');';track.append(fill);const detail=document.createElement('small');detail.style.cssText='display:block;color:var(--muted);font-size:11px;overflow-wrap:anywhere';detail.textContent='Bias: '+m.signal_side+' · Even '+(m.even_pct??'—')+'% / Odd '+(m.odd_pct??'—')+'% · '+m.sample_size+' ticks · z '+m.deviation_z+' · '+((m.even_available||m.odd_available)?'Digit contract available':'No Digit contract');const wf=m.walk_forward;if(wf){const key=wf.current_side==='EVEN'?'even':wf.current_side==='ODD'?'odd':null;const v=key?wf[key]:null;detail.textContent+=' · Virtual '+(v?.virtual_wins??0)+'/'+(v?.virtual_predictions??0)+' wins';if(v?.conservative_lower_bound_pct!=null)detail.textContent+=' · lower bound '+v.conservative_lower_bound_pct+'% vs break-even '+(v.break_even_pct??'—')+'%';if(v?.segments)detail.textContent+=' · windows '+v.segments.filter(s=>s.eligible).length+'/'+v.segments.length+' passed';detail.textContent+=' · '+(wf.ok?'FILTER PASSED':'SKIP');}const q=m.best_quote;if(q?.available)detail.textContent+=' · Quote wrap.append(top,track,detail);host.append(wrap);}el('digitScanStatus').textContent=markets.length+' markets ranked · '+eligible+' contract-eligible';el('rankStatus').textContent=d.ranking_basis+' Higher score means a larger historical imbalance, not a higher proven win probability.';el('digitConfigStatus').textContent='Read-only scan complete across '+markets.length+' supported markets. '+(markets.some(x=>x.symbol==='frxXAUUSD'&&!x.even_available&&!x.odd_available)?'XAUUSD is visible, but Deriv returned no Digit Even/Odd contracts for it. ':'')+'No trades placed.';if(!markets.length)host.textContent='No supported markets returned.';}catch(e){el('digitScanStatus').textContent='Scan failed';el('digitMarkets').textContent='Could not scan markets: '+(e.message||'unknown error');}}
+ let digitScanInFlight=false;
+ async function refreshDigitScan(){
+   if(digitScanInFlight)return;
+   digitScanInFlight=true;
+   const status=el('digitScanStatus'),host=el('digitMarkets');
+   status.textContent='Scanning all markets…';
+   host.textContent='Discovering supported markets and sampling recent ticks…';
+   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),40000);
+   try{
+     const r=await fetch('/api/deriv/digit-scan?stake='+encodeURIComponent(el('digitStake').value||'1')+'&ts='+Date.now(),{cache:'no-store',signal:controller.signal});
+     const d=await r.json();
+     if(!r.ok||!d.ok)throw Error(d.reason||('HTTP '+r.status));
+     host.innerHTML='';
+     const markets=d.markets||[];
+     let eligible=0;
+     for(let i=0;i<markets.length;i++){
+       const m=markets[i],score=Number(m.signal_strength||0),hue=Math.round(score*1.2),tone='hsl('+hue+' 72% 48%)';
+       if(m.even_available||m.odd_available)eligible++;
+       const wrap=document.createElement('div');
+       wrap.style.cssText='padding:11px;border:1px solid '+tone+'66;border-radius:12px;background:linear-gradient(100deg,hsl('+hue+' 55% 18% / .72),#0b1825 78%);';
+       const top=document.createElement('div');top.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
+       const title=document.createElement('b');title.textContent=(i+1)+'. '+m.name+' · '+m.symbol;title.style.cssText='font-size:13px';
+       const scoreEl=document.createElement('b');scoreEl.textContent=score+'/100';scoreEl.style.cssText='color:'+tone+';font-size:13px;white-space:nowrap';
+       top.append(title,scoreEl);
+       const track=document.createElement('div');track.style.cssText='height:5px;border-radius:99px;background:#23384b;margin:8px 0 7px;overflow:hidden';
+       const fill=document.createElement('div');fill.style.cssText='height:100%;width:'+score+'%;border-radius:99px;background:linear-gradient(90deg,#20d88f,'+tone+');';track.append(fill);
+       const detail=document.createElement('small');detail.style.cssText='display:block;color:var(--muted);font-size:11px;overflow-wrap:anywhere';
+       detail.textContent='Bias: '+m.signal_side+' · Even '+(m.even_pct??'—')+'% / Odd '+(m.odd_pct??'—')+'% · '+m.sample_size+' ticks · z '+m.deviation_z+' · '+((m.even_available||m.odd_available)?'Digit contract available':'No Digit contract');
+       const wf=m.walk_forward;
+       if(wf){
+         const key=wf.current_side==='EVEN'?'even':wf.current_side==='ODD'?'odd':null,v=key?wf[key]:null;
+         detail.textContent+=' · Virtual '+(v?.virtual_wins??0)+'/'+(v?.virtual_predictions??0)+' wins';
+         if(v?.conservative_lower_bound_pct!=null)detail.textContent+=' · lower bound '+v.conservative_lower_bound_pct+'% vs break-even '+(v.break_even_pct??'—')+'%';
+         if(v?.segments)detail.textContent+=' · windows '+v.segments.filter(s=>s.eligible).length+'/'+v.segments.length+' passed';
+         detail.textContent+=' · '+(wf.ok?'FILTER PASSED':'SKIP');
+       }
+       const q=m.best_quote;
+       if(q?.available)detail.textContent+=' · Quote '+q.ask_price+' / payout '+q.payout+' · break-even '+q.break_even_win_rate_pct+'%';
+       wrap.append(top,track,detail);host.append(wrap);
+     }
+     status.textContent=markets.length+' markets ranked · '+eligible+' contract-eligible';
+     el('rankStatus').textContent=(d.ranking_basis||'Ranking uses recent market history.')+' Higher score means a larger historical imbalance, not a higher proven win probability.';
+     el('digitConfigStatus').textContent='Read-only scan complete across '+markets.length+' supported markets. '+(markets.some(x=>x.symbol==='frxXAUUSD'&&!x.even_available&&!x.odd_available)?'XAUUSD is visible, but Deriv returned no Digit Even/Odd contracts for it. ':'')+'No trades placed.';
+     if(!markets.length)host.textContent='No supported markets returned.';
+   }catch(e){
+     status.textContent='Scan unavailable';
+     host.textContent=(e?.name==='AbortError'?'Market scan timed out after 40 seconds. ':'Could not scan markets: ')+(e?.message||'unknown error');
+   }finally{clearTimeout(timeout);digitScanInFlight=false;}
+ }
  
  const startBtn=el('start'),stopBtn=el('stop');
  const initData=()=>tg&&typeof tg.initData==='string'?tg.initData:'';
@@ -105,100 +153,6 @@ html{scroll-behavior:smooth}body{padding-bottom:calc(82px + env(safe-area-inset-
  });
 
  el('rescanDigits').addEventListener('click',refreshDigitScan);el('digitStake').addEventListener('change',refreshDigitScan);
- el('refreshBalance').addEventListener('click',()=>{el('balance').textContent='Refreshing…';el('balanceUpdated').textContent='Contacting Deriv demo bridge…';refresh()});refresh();refreshControl();refreshUniverse();refreshVolatility();refreshDigitScan();setInterval(refresh,10000);setInterval(refreshControl,5000);setInterval(refreshUniverse,60000);setInterval(refreshDigitScan,60000);
-})();
-</script></body></html>+q.ask_price+' / payout wrap.append(top,track,detail);host.append(wrap);}el('digitScanStatus').textContent=markets.length+' markets ranked · '+eligible+' contract-eligible';el('rankStatus').textContent=d.ranking_basis+' Higher score means a larger historical imbalance, not a higher proven win probability.';el('digitConfigStatus').textContent='Read-only scan complete across '+markets.length+' discovered Volatility indices. No trades placed.';if(!markets.length)host.textContent='No Volatility markets returned.';}catch(e){el('digitScanStatus').textContent='Scan failed';el('digitMarkets').textContent='Could not scan markets: '+(e.message||'unknown error');}}
- 
- const startBtn=el('start'),stopBtn=el('stop');
- const initData=()=>tg&&typeof tg.initData==='string'?tg.initData:'';
- async function control(action,config){
-   const data=initData();if(!data)throw Error('Open Goldfinch inside Telegram to authenticate controls.');
-   const response=await fetch('/api/deriv/control',{method:'POST',headers:{'content-type':'application/json'},cache:'no-store',body:JSON.stringify({action,initData:data,...(config?{config}:{})})});
-   const result=await response.json();if(!response.ok||!result.ok)throw Error(result.reason||'ENGINE_CONTROL_FAILED');return result;
- }
- function showSession(s){
-   const running=!!s.running;const status=s.status|| (running?'RUNNING':'STOPPED');
-   el('session').textContent='Session: '+status+' · DEMO ONLY · P&L '+money(Number(s.session_pnl??s.pnl??0),'USD')+' · losses '+(s.consecutive_losses??s.losses??0)+'/3';
-   el('tradeCount').textContent=String(s.trade_ledger_count??0);el('tradeLedger').textContent=String(s.trade_ledger_count??0);el('tradePnl').textContent=money(Number(s.session_pnl??s.pnl??0),'USD');el('lossStreak').textContent=String(s.consecutive_losses??s.losses??0)+' / 3';el('openPosition').textContent=s.open_contract?'Open':'None';el('stopReason').textContent=s.stop_reason||'—';
-   el('tradingState').textContent=status;el('lock').textContent=running?'Engine confirmed RUNNING. One open contract maximum; it will stop after 3 consecutive losses or the 4% session drawdown limit.':(s.stop_reason?'Engine STOPPED: '+s.stop_reason+'. Press Start manually when ready.':'Engine STOPPED. Demo execution is ready for a manual start.');
-   startBtn.disabled=running||!engineReady||!initData();stopBtn.disabled=!running;
- }
- let engineReady=false,controlBusy=false;
- async function refreshControl(){
-   if(!initData()){startBtn.disabled=true;stopBtn.disabled=true;el('digitConfigStatus').textContent='Open this Mini App inside Telegram to authenticate Start and Stop.';return;}
-   try{
-     const s=await control('status');
-     showSession(s);
-   }catch(e){startBtn.disabled=true;stopBtn.disabled=true;el('lock').textContent='Control connection unavailable: '+(e.message||'unknown error');}
- }
- startBtn.addEventListener('click',async()=>{
-   if(controlBusy)return;controlBusy=true;startBtn.disabled=true;el('lock').textContent='Starting demo session…';
-   try{
-     const market=el('volatilitySelect').value;
-     const stake=Number(el('digitStake').value),takeProfit=Number(el('digitTakeProfit').value),stopLoss=Number(el('digitStopLoss').value),maxLossStreak=Number(el('digitLossStreak').value);
-     if(!market)throw Error('Select a volatility market first.');
-     if(!Number.isFinite(stake)||stake<0.35||stake>5)throw Error('Stake must be between $0.35 and $5.');
-     if(!Number.isFinite(takeProfit)||takeProfit<=0||takeProfit>100||!Number.isFinite(stopLoss)||stopLoss<=0||stopLoss>100||maxLossStreak!==3)throw Error('Check take profit, stop loss and the fixed 3-loss stop.');
-     const s=await control('start',{market,stake,takeProfit,stopLoss,maxLossStreak,currency:'USD',accountType:'demo'});
-     showSession(s);el('lock').textContent='Start request accepted. Waiting for the engine to confirm its live state…';setTimeout(refreshControl,1500);
-   }catch(e){el('lock').textContent='Could not start: '+(e.message||'unknown error');await refreshControl();}
-   finally{controlBusy=false;}
- });
- stopBtn.addEventListener('click',async()=>{
-   if(controlBusy)return;controlBusy=true;stopBtn.disabled=true;
-   try{const s=await control('stop');showSession(s);el('lock').textContent=s.status==='STOPPING'?'Stop requested. The open demo contract will be allowed to settle; no new entry will be opened.':'Demo session stopped. Restart is manual.';}
-   catch(e){el('lock').textContent='Could not stop: '+(e.message||'unknown error');}
-   finally{controlBusy=false;}
- });
-
- el('rescanDigits').addEventListener('click',refreshDigitScan);
- el('refreshBalance').addEventListener('click',()=>{el('balance').textContent='Refreshing…';el('balanceUpdated').textContent='Contacting Deriv demo bridge…';refresh()});refresh();refreshControl();refreshUniverse();refreshVolatility();refreshDigitScan();setInterval(refresh,10000);setInterval(refreshControl,5000);setInterval(refreshUniverse,60000);setInterval(refreshDigitScan,60000);
-})();
-</script></body></html>+q.payout+' / break-even '+q.break_even_win_rate_pct+'%';wrap.append(top,track,detail);host.append(wrap);}el('digitScanStatus').textContent=markets.length+' markets ranked · '+eligible+' contract-eligible';el('rankStatus').textContent=d.ranking_basis+' Higher score means a larger historical imbalance, not a higher proven win probability.';el('digitConfigStatus').textContent='Read-only scan complete across '+markets.length+' discovered Volatility indices. No trades placed.';if(!markets.length)host.textContent='No Volatility markets returned.';}catch(e){el('digitScanStatus').textContent='Scan failed';el('digitMarkets').textContent='Could not scan markets: '+(e.message||'unknown error');}}
- 
- const startBtn=el('start'),stopBtn=el('stop');
- const initData=()=>tg&&typeof tg.initData==='string'?tg.initData:'';
- async function control(action,config){
-   const data=initData();if(!data)throw Error('Open Goldfinch inside Telegram to authenticate controls.');
-   const response=await fetch('/api/deriv/control',{method:'POST',headers:{'content-type':'application/json'},cache:'no-store',body:JSON.stringify({action,initData:data,...(config?{config}:{})})});
-   const result=await response.json();if(!response.ok||!result.ok)throw Error(result.reason||'ENGINE_CONTROL_FAILED');return result;
- }
- function showSession(s){
-   const running=!!s.running;const status=s.status|| (running?'RUNNING':'STOPPED');
-   el('session').textContent='Session: '+status+' · DEMO ONLY · P&L '+money(Number(s.session_pnl??s.pnl??0),'USD')+' · losses '+(s.consecutive_losses??s.losses??0)+'/3';
-   el('tradeCount').textContent=String(s.trade_ledger_count??0);el('tradeLedger').textContent=String(s.trade_ledger_count??0);el('tradePnl').textContent=money(Number(s.session_pnl??s.pnl??0),'USD');el('lossStreak').textContent=String(s.consecutive_losses??s.losses??0)+' / 3';el('openPosition').textContent=s.open_contract?'Open':'None';el('stopReason').textContent=s.stop_reason||'—';
-   el('tradingState').textContent=status;el('lock').textContent=running?'Engine confirmed RUNNING. One open contract maximum; it will stop after 3 consecutive losses or the 4% session drawdown limit.':(s.stop_reason?'Engine STOPPED: '+s.stop_reason+'. Press Start manually when ready.':'Engine STOPPED. Demo execution is ready for a manual start.');
-   startBtn.disabled=running||!engineReady||!initData();stopBtn.disabled=!running;
- }
- let engineReady=false,controlBusy=false;
- async function refreshControl(){
-   if(!initData()){startBtn.disabled=true;stopBtn.disabled=true;el('digitConfigStatus').textContent='Open this Mini App inside Telegram to authenticate Start and Stop.';return;}
-   try{
-     const s=await control('status');
-     showSession(s);
-   }catch(e){startBtn.disabled=true;stopBtn.disabled=true;el('lock').textContent='Control connection unavailable: '+(e.message||'unknown error');}
- }
- startBtn.addEventListener('click',async()=>{
-   if(controlBusy)return;controlBusy=true;startBtn.disabled=true;el('lock').textContent='Starting demo session…';
-   try{
-     const market=el('volatilitySelect').value;
-     const stake=Number(el('digitStake').value),takeProfit=Number(el('digitTakeProfit').value),stopLoss=Number(el('digitStopLoss').value),maxLossStreak=Number(el('digitLossStreak').value);
-     if(!market)throw Error('Select a volatility market first.');
-     if(!Number.isFinite(stake)||stake<0.35||stake>5)throw Error('Stake must be between $0.35 and $5.');
-     if(!Number.isFinite(takeProfit)||takeProfit<=0||takeProfit>100||!Number.isFinite(stopLoss)||stopLoss<=0||stopLoss>100||maxLossStreak!==3)throw Error('Check take profit, stop loss and the fixed 3-loss stop.');
-     const s=await control('start',{market,stake,takeProfit,stopLoss,maxLossStreak,currency:'USD',accountType:'demo'});
-     showSession(s);el('lock').textContent='Start request accepted. Waiting for the engine to confirm its live state…';setTimeout(refreshControl,1500);
-   }catch(e){el('lock').textContent='Could not start: '+(e.message||'unknown error');await refreshControl();}
-   finally{controlBusy=false;}
- });
- stopBtn.addEventListener('click',async()=>{
-   if(controlBusy)return;controlBusy=true;stopBtn.disabled=true;
-   try{const s=await control('stop');showSession(s);el('lock').textContent=s.status==='STOPPING'?'Stop requested. The open demo contract will be allowed to settle; no new entry will be opened.':'Demo session stopped. Restart is manual.';}
-   catch(e){el('lock').textContent='Could not stop: '+(e.message||'unknown error');}
-   finally{controlBusy=false;}
- });
-
- el('rescanDigits').addEventListener('click',refreshDigitScan);
  el('refreshBalance').addEventListener('click',()=>{el('balance').textContent='Refreshing…';el('balanceUpdated').textContent='Contacting Deriv demo bridge…';refresh()});refresh();refreshControl();refreshUniverse();refreshVolatility();refreshDigitScan();setInterval(refresh,10000);setInterval(refreshControl,5000);setInterval(refreshUniverse,60000);setInterval(refreshDigitScan,60000);
 })();
 </script></body></html>
