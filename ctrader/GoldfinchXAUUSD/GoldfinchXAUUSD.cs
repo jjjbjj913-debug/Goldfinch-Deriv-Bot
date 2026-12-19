@@ -240,8 +240,8 @@ namespace cAlgo.Robots
                 if (nowDirection == 0)
                     continue;
 
-                Metrics fit = Evaluate(first, fitEnd, fast, slow, momentum, reverse == 1);
-                Metrics validation = Evaluate(fitEnd + 1, validationEnd, fast, slow, momentum, reverse == 1);
+                Metrics fit = Evaluate(first, fitEnd - Horizon, fast, slow, momentum, reverse == 1);
+                Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, reverse == 1);
                 Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1,
                     fast, slow, momentum, reverse == 1);
 
