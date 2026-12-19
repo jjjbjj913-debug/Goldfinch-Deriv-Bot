@@ -45,6 +45,16 @@ namespace cAlgo.Robots
         private DateTime _lastTradeClose = DateTime.MinValue;
         private bool _halted;
         private bool _rescanRequested;
+        private bool _scanInProgress;
+        private int _lastCandlesScanned;
+        private int _lastCombinationsTested;
+        private int _lastCandidatesAccepted;
+        private int _lastCandidatesRejected;
+        private int _lastRejectedNoSignal;
+        private int _lastRejectedInsufficient;
+        private int _lastRejectedPerformance;
+        private string _lastSignal = "NONE";
+        private DateTime _lastScanCompleted = DateTime.MinValue;
 
         protected override void OnStart()
         {
@@ -112,9 +122,14 @@ namespace cAlgo.Robots
             foreach (Position position in open)
                 floatingNet += position.NetProfit;
 
-            Print("GOLDFINCH HEARTBEAT | time={0:HH:mm:ss} UTC | symbol={1} | balance={2:F2} | equity={3:F2} | open positions={4} | floating net={5:F2} | trading={6} | state={7}",
-                Server.Time, SymbolName, Account.Balance, Account.Equity, open.Length,
-                floatingNet, EnableTrading, _halted ? "HALTED" : "RUNNING");
+            Print("GOLDFINCH HEARTBEAT | time={0:HH:mm:ss} UTC | symbol={1} | candles scanned={2}/{3} | combinations={4}/{5} | accepted={6} | rejected={7} [no signal={8}, insufficient={9}, weak/out-of-sample={10}] | latest signal={11} | scan={12} | last scan={13} UTC | balance={14:F2} | equity={15:F2} | open positions={16} | floating net={17:F2} | trading={18} | state={19}",
+                Server.Time, SymbolName, _lastCandlesScanned, HistoryWindow,
+                _lastCombinationsTested, MaxCombinationsPerScan, _lastCandidatesAccepted,
+                _lastCandidatesRejected, _lastRejectedNoSignal, _lastRejectedInsufficient,
+                _lastRejectedPerformance, _lastSignal, _scanInProgress ? "IN PROGRESS" : "IDLE",
+                _lastScanCompleted == DateTime.MinValue ? "not yet" : _lastScanCompleted.ToString("HH:mm:ss"),
+                Account.Balance, Account.Equity, open.Length, floatingNet, EnableTrading,
+                _halted ? "HALTED" : "RUNNING");
         }
 
         protected override void OnBarClosed()
@@ -297,10 +312,23 @@ namespace cAlgo.Robots
 
         private ScanResult Scan(int current)
         {
+            _scanInProgress = true;
+            _lastCombinationsTested = 0;
+            _lastCandidatesAccepted = 0;
+            _lastCandidatesRejected = 0;
+            _lastRejectedNoSignal = 0;
+            _lastRejectedInsufficient = 0;
+            _lastRejectedPerformance = 0;
+            _lastSignal = "SCANNING";
             int first = Math.Max(110, current - HistoryWindow + 1);
             int usable = current - first - Horizon - 2;
             if (usable < 80)
+            {
+                _scanInProgress = false;
+                _lastSignal = "INSUFFICIENT HISTORY";
                 return null;
+            }
+            _lastCandlesScanned = current - first + 1;
 
             int fitEnd = first + (int)(usable * 0.60);
             int validationEnd = first + (int)(usable * 0.80);
@@ -309,6 +337,7 @@ namespace cAlgo.Robots
             int accepted = 0, tested = 0;
             int rejectedNoSignal = 0, rejectedInsufficient = 0, rejectedPerformance = 0;
             DateTime lastProgressLog = DateTime.UtcNow;
+            DateTime lastHeartbeatLog = DateTime.UtcNow;
 
             // 19 fast periods x 40 slow periods x 20 momentum periods x 2 directions = 30,400 candidates.
             // A configurable cap keeps optimization bounded on cTrader Cloud.
@@ -318,6 +347,7 @@ namespace cAlgo.Robots
             for (int reverse = 0; reverse <= 1 && tested < MaxCombinationsPerScan; reverse++)
             {
                 tested++;
+                _lastCombinationsTested = tested;
                 bool isReverse = reverse == 1;
                 int direction = SignalAt(current, fast, slow, momentum, isReverse);
 
@@ -350,6 +380,7 @@ namespace cAlgo.Robots
                         else
                         {
                             accepted++;
+                            _lastCandidatesAccepted = accepted;
                             Print("CANDIDATE ACCEPTED: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
                                 direction > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
                                 fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
@@ -375,6 +406,20 @@ namespace cAlgo.Robots
                     }
                 }
 
+                _lastCandidatesRejected = tested - accepted;
+                _lastRejectedNoSignal = rejectedNoSignal;
+                _lastRejectedInsufficient = rejectedInsufficient;
+                _lastRejectedPerformance = rejectedPerformance;
+
+                if ((DateTime.UtcNow - lastHeartbeatLog).TotalSeconds >= 5.0)
+                {
+                    Print("SCAN HEARTBEAT | candles scanned={0}/{1} | combinations tested={2}/{3} | accepted={4} | rejected={5} (no signal={6}, insufficient samples={7}, weak/out-of-sample={8}) | BUY weight={9:F3} | SELL weight={10:F3}.",
+                        _lastCandlesScanned, HistoryWindow, tested, MaxCombinationsPerScan,
+                        accepted, tested - accepted, rejectedNoSignal, rejectedInsufficient,
+                        rejectedPerformance, buyWeight, sellWeight);
+                    lastHeartbeatLog = DateTime.UtcNow;
+                }
+
                 if ((DateTime.UtcNow - lastProgressLog).TotalSeconds >= 1.0)
                 {
                     Print("OPTIMIZER PROGRESS: tested={0}/{1} | accepted={2} | rejected={3} (no signal={4}, insufficient samples={5}, weak/out-of-sample={6}) | BUY weight={7:F3} | SELL weight={8:F3}.",
@@ -383,6 +428,15 @@ namespace cAlgo.Robots
                     lastProgressLog = DateTime.UtcNow;
                 }
             }
+
+            _lastCombinationsTested = tested;
+            _lastCandidatesAccepted = accepted;
+            _lastCandidatesRejected = tested - accepted;
+            _lastRejectedNoSignal = rejectedNoSignal;
+            _lastRejectedInsufficient = rejectedInsufficient;
+            _lastRejectedPerformance = rejectedPerformance;
+            _scanInProgress = false;
+            _lastScanCompleted = Server.Time;
 
             Print("OPTIMIZER COMPLETE: tested={0} | accepted={1} | rejected={2} (no signal={3}, insufficient samples={4}, weak/out-of-sample={5}).",
                 tested, accepted, tested - accepted, rejectedNoSignal, rejectedInsufficient, rejectedPerformance);
@@ -398,6 +452,7 @@ namespace cAlgo.Robots
 
             if (total <= 0)
             {
+                _lastSignal = "NONE - NO CANDIDATE PASSED";
                 Print("DIRECTION RESULT: NONE | no candidate passed all three evaluation windows.");
                 return result;
             }
@@ -415,11 +470,13 @@ namespace cAlgo.Robots
 
             if (selected == null)
             {
+                _lastSignal = "NONE - CONSENSUS NOT REACHED";
                 Print("DIRECTION RESULT: NONE | neither side reached the required consensus.");
                 return result;
             }
 
             result.Direction = selected.Direction;
+            _lastSignal = selected.Direction > 0 ? "BUY" : "SELL";
             result.VoteShare = selected.Direction > 0 ? buyShare : sellShare;
             result.Score = selected.Score;
             Print("BEST SIGNAL: {0} | fast={1} slow={2} momentum={3} reverse={4} | vote={5:P1} | score={6:F3}R.",
