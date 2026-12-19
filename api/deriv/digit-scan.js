@@ -1,5 +1,7 @@
 const WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
 const TYPES = ["DIGITEVEN", "DIGITODD"];
+function wilsonLower(wins,n,z=1.96){if(!n)return null;const p=wins/n,z2=z*z;return (p+z2/(2*n)-z*Math.sqrt((p*(1-p)+z2/(4*n))/n))/(1+z2/n);}
+function walkForward(digits,breakEven){const lookback=100,holdout=200;if(digits.length<lookback+holdout)return {ok:false,reason:"INSUFFICIENT_WALK_FORWARD_HISTORY",required:lookback+holdout,received:digits.length};const start=digits.length-holdout,stats={EVEN:{n:0,w:0},ODD:{n:0,w:0}};for(let i=start;i<digits.length;i++){let e=0;for(let j=i-lookback;j<i;j++)if(digits[j]%2===0)e++;const side=e*2===lookback?null:e*2>lookback?"EVEN":"ODD";if(!side)continue;stats[side].n++;if((digits[i]%2===0)===(side==="EVEN"))stats[side].w++;}const current=digits.slice(-lookback).filter(d=>d%2===0).length;const side=current*2===lookback?null:current*2>lookback?"EVEN":"ODD";const result={};for(const s of ["EVEN","ODD"]){const x=stats[s],rate=x.n?x.w/x.n:null,lower=wilsonLower(x.w,x.n);const be=breakEven[s];result[s]={predictions:x.n,wins:x.w,hit_rate_pct:rate===null?null:Number((rate*100).toFixed(2)),wilson_lower_pct:lower===null?null:Number((lower*100).toFixed(2)),break_even_pct:be===null?null:Number((be*100).toFixed(2)),eligible:x.n>=50&&be!==null&&lower>be+0.02};}const ok=Boolean(side&&result[side].eligible);return {ok,reason:ok?"WALK_FORWARD_EDGE_VALIDATED":"NO_VALIDATED_WALK_FORWARD_EDGE",side:ok?side:null,current_side:side,lookback,holdout,confidence:"95% Wilson lower bound",safety_margin_pct:2,even:result.EVEN,odd:result.ODD};}
 const FALLBACK = ["R_10","R_25","R_50","R_75","R_100","1HZ10V","1HZ25V","1HZ50V","1HZ75V","1HZ100V"];
 const isVolatility = x => /volatility/i.test(String(x.display_name || "")) ||
   /^R_\d+$/.test(String(x.symbol || "")) || /^1HZ\d+V$/.test(String(x.symbol || ""));
@@ -20,6 +22,8 @@ function scan() {
         const z = n ? Math.abs(p - 0.5) / Math.sqrt(0.25 / n) : 0;
         const strength = n ? Math.min(100, Math.round(z * 12.5)) : 0;
         const side = even === odd ? "NEUTRAL" : even > odd ? "EVEN" : "ODD";
+        const breakEven = {EVEN:q.EVEN?.available&&q.EVEN.break_even_win_rate_pct!=null?q.EVEN.break_even_win_rate_pct/100:null,ODD:q.ODD?.available&&q.ODD.break_even_win_rate_pct!=null?q.ODD.break_even_win_rate_pct/100:null};
+        const validation = walkForward(digits, breakEven);
         const q = row.quotes || {};
         const valid = Object.values(q).filter(x => x.available);
         const best = valid.sort((a,b) => b.net_return_pct - a.net_return_pct)[0] || null;
@@ -27,14 +31,14 @@ function scan() {
           even_pct:n ? Number((even/n*100).toFixed(2)) : null,
           odd_pct:n ? Number((odd/n*100).toFixed(2)) : null,
           deviation_z:Number(z.toFixed(2)), signal_side:side, signal_strength:strength,
-          best_quote:best, digits:undefined};
+          best_quote:best, walk_forward:validation, digits:undefined};
       }).sort((a,b)=>b.signal_strength-a.signal_strength || a.symbol.localeCompare(b.symbol));
       resolve({ok:reason==="SCAN_COMPLETE",mode:"READ_ONLY_ALL_VOLATILITY_MARKET_SCAN",
         currency:"USD",duration:1,duration_unit:"t",reason,scanned:markets.length,
         eligible:markets.filter(x=>x.even_available||x.odd_available).length,
         markets,scanned_at:Date.now(),
-        ranking_basis:"Absolute recent even/odd frequency deviation from 50/50, normalized z-score over up to 500 latest ticks.",
-        warning:"This is a descriptive historical imbalance, not a proven predictive edge or profitability ranking. No trades are placed."});
+        ranking_basis:"Recent frequency deviation is display-only. Trade eligibility requires walk-forward predictions over the latest 200 holdout ticks, each using only the preceding 100 ticks, with a 95% Wilson lower bound more than 2 percentage points above quoted break-even.",
+        warning:"Walk-forward eligibility is a historical filter, not proof of future profitability. If no side clears the threshold, the engine must skip the trade."});
     };
     const timer = setTimeout(()=>finish(opened?"SCAN_TIMEOUT":"PUBLIC_WS_HANDSHAKE_TIMEOUT"),28000);
     ws.addEventListener("open",()=>{opened=true;send({active_symbols:"brief"},"symbols");});
