@@ -234,8 +234,8 @@ export function scanRollingV8(inputCandles, options = {}) {
   const chosen = finalists.find(c => c.dir === scannerDirection);
   if (!chosen) return { ok: false, reason: "NO_MATCHING_VOTE_CANDIDATE", scannerDirection, finalists, tested: combosTested, timedOut };
   return {
-    ok: true, scannerDirection, executionDirection: -scannerDirection,
-    executionContract: scannerDirection > 0 ? "PUT" : "CALL",
+    ok: true, scannerDirection, executionDirection: scannerDirection,
+    executionContract: scannerDirection > 0 ? "CALL" : "PUT",
     durationMinutes: chosen.h, targetATR: chosen.target,
     voteShare: Math.max(buyWeight, sellWeight) / total,
     selected: chosen, finalists, tested: combosTested, timedOut, atr: atrNow, regimeRatio: ratio
