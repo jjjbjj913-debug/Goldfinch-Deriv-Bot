@@ -65,13 +65,53 @@ function readBalance(url) {
   });
 }
 
+
+function runDigit(url, market, stake, side) {
+  return new Promise((resolve) => {
+    let ws, opened=false, bought=false, done=false, contractId=null;
+    const finish=(result)=>{if(done)return;done=true;clearTimeout(timer);try{ws?.close(1000,"digit demo cycle complete");}catch{}resolve(result);};
+    const timer=setTimeout(()=>finish({ok:false,connected:opened,reason:bought?"BUY_RESULT_UNCERTAIN":"DIGIT_WS_TIMEOUT"}),40000);
+    try {
+      ws=new WebSocket(url);
+      ws.addEventListener("open",()=>{
+        opened=true;
+        ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:side==="EVEN"?"DIGITEVEN":"DIGITODD",currency:"USD",duration:1,duration_unit:"t",underlying_symbol:market,req_id:74111}));
+      });
+      ws.addEventListener("message",event=>{
+        let msg;try{msg=JSON.parse(event.data);}catch{return;}
+        if(Number(msg.req_id)===74111){
+          if(msg.error)return finish({ok:false,connected:true,reason:"DERIV_"+String(msg.error.code||"PROPOSAL_REJECTED"),detail:String(msg.error.message||"")});
+          const p=msg.proposal;
+          if(!p?.id||!(Number(p.ask_price)>0))return finish({ok:false,connected:true,reason:"INVALID_DIGIT_PROPOSAL"});
+          ws.send(JSON.stringify({buy:p.id,price:Number(p.ask_price),req_id:74112}));
+        } else if(Number(msg.req_id)===74112){
+          if(msg.error)return finish({ok:false,connected:true,reason:"DERIV_"+String(msg.error.code||"BUY_REJECTED"),detail:String(msg.error.message||"")});
+          contractId=msg.buy?.contract_id;
+          if(!contractId)return finish({ok:false,connected:true,reason:"BUY_RESULT_UNCERTAIN"});
+          bought=true;
+          ws.send(JSON.stringify({proposal_open_contract:1,contract_id:contractId,subscribe:1,req_id:74113}));
+        } else if(Number(msg.req_id)===74113){
+          if(msg.error)return finish({ok:false,connected:true,reason:"SETTLEMENT_STREAM_ERROR",contract_id:contractId});
+          const p=msg.proposal_open_contract;
+          if(!p||String(p.contract_id)!==String(contractId)||!(p.is_sold||p.is_expired))return;
+          const profit=Number(p.profit);
+          if(!Number.isFinite(profit))return finish({ok:false,connected:true,reason:"SETTLEMENT_PROFIT_MISSING",contract_id:contractId});
+          finish({ok:true,connected:true,contract_id:contractId,proposal_id:null,side,stake,profit,status:p.status||(profit>=0?"won":"lost"),entry_spot:p.entry_tick??null,exit_spot:p.exit_tick??null,settled_at:Date.now()});
+        }
+      });
+      ws.addEventListener("error",()=>finish({ok:false,connected:opened,reason:bought?"BUY_RESULT_UNCERTAIN":opened?"WS_ERROR_AFTER_OPEN":"WS_HANDSHAKE_ERROR",contract_id:contractId}));
+      ws.addEventListener("close",e=>{if(!done)finish({ok:false,connected:opened,reason:bought?"BUY_RESULT_UNCERTAIN":"WS_CLOSED_"+String(e.code||"UNKNOWN"),contract_id:contractId});});
+    } catch { finish({ok:false,connected:false,reason:"WS_RUNTIME_ERROR"}); }
+  });
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return json(res, 405, { ok: false, reason: "METHOD_NOT_ALLOWED" });
   }
   const body = req.body && typeof req.body === "object" ? req.body : null;
-  if (!body || body.action !== "balance" || typeof body.otp_url !== "string") {
+  if (!body || !["balance","digit"].includes(body.action) || typeof body.otp_url !== "string") {
     return json(res, 400, { ok: false, reason: "INVALID_REQUEST" });
   }
   const raw = JSON.stringify(body);
@@ -83,6 +123,11 @@ export default async function handler(req, res) {
   if (parsed.protocol !== "wss:" || parsed.hostname !== "api.derivws.com" ||
       parsed.pathname !== "/trading/v1/options/ws/demo" || !parsed.search) {
     return json(res, 400, { ok: false, reason: "OTP_URL_REJECTED" });
+  }
+  if (body.action === "digit") {
+    if (typeof body.market !== "string" || !/^(R_(10|25|50|75|100)|1HZ(10|25|50|75|100)V)$/.test(body.market) || !Number.isFinite(body.stake) || body.stake < 0.35 || body.stake > 5 || !["EVEN","ODD"].includes(body.side)) return json(res,400,{ok:false,reason:"INVALID_DIGIT_CONFIG"});
+    const result = await runDigit(parsed.toString(),body.market,body.stake,body.side);
+    return json(res,result.ok?200:503,result);
   }
   const result = await readBalance(parsed.toString());
   return json(res, result.ok ? 200 : 503, result);
