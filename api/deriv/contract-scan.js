@@ -57,7 +57,7 @@ function scanRiseFall(ticks,quotes){
     const q=quotes[type];if(!q)return null;
     const be=q.ask/q.payout;if(!(be>0&&be<1))return null;
     const v=evaluate(outcomes[type],be);
-    return {...v,contract_type:type,score:v.lower_bound_pct-v.break_even_pct};
+    return {...v,contract_type:type,duration:market==="frxXAUUSD"?5:1,duration_unit:market==="frxXAUUSD"?"m":"t",score:v.lower_bound_pct-v.break_even_pct};
   }).filter(x=>x&&x.ok).sort((a,b)=>b.score-a.score);
 }
 function connectScan(market,stake){
@@ -88,7 +88,7 @@ function connectScan(market,stake){
     types.forEach((item,i)=>{
       const [type,barrier]=item.split(":"),req=81100+i;ids.push(req);got.labels[req]=item;
       ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:type,...(barrier===undefined?{}:{barrier}),
-        currency:"USD",duration:1,duration_unit:"t",underlying_symbol:market,req_id:req}));
+        currency:"USD",duration:market==="frxXAUUSD"?5:1,duration_unit:market==="frxXAUUSD"?"m":"t",underlying_symbol:market,req_id:req}));
     });
     got.expected=ids.length;
   };
@@ -96,7 +96,7 @@ function connectScan(market,stake){
   ws.addEventListener("open",()=>{
     opened=true;
     ws.send(JSON.stringify({active_symbols:"brief",req_id:symbolsId}));
-    ws.send(JSON.stringify({ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
+    ws.send(JSON.stringify(market==="frxXAUUSD"?{ticks_history:market,count:1000,end:"latest",style:"candles",granularity:300,req_id:tickId}:{ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
   });
   ws.addEventListener("message",e=>{
     let m;try{m=JSON.parse(e.data);}catch{return;}
@@ -115,7 +115,7 @@ function connectScan(market,stake){
       got.pipSize=Number(found?.pip_size??found?.pip)||Number(m.pip_size)||null;got.symbolsReceived=true;startQuotes();return;
     }
     if(id===tickId){
-      got.ticks=m.history?.prices||[];
+      got.ticks=market==="frxXAUUSD"?(m.candles||[]).map(x=>Number(x.close)):m.history?.prices||[];
       if(got.ticks.length<900)return finish(Error("INSUFFICIENT_TICK_HISTORY"));
       got.pipSize=got.pipSize||Number(m.pip_size)||null;startQuotes();return;
     }
