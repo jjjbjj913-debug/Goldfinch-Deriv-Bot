@@ -270,7 +270,7 @@ namespace cAlgo.Robots
 
             Print("TRADE RESULT | {0} | position ID={1} | symbol={2} | direction={3} | volume={4} | entry={5} | exit={6} | pips={7:F2} | gross={8:F2} | net={9:F2} | close reason={10}",
                 resultLabel, p.Id, p.SymbolName, p.TradeType, p.VolumeInUnits,
-                p.EntryPrice, p.ClosingPrice, p.Pips, p.GrossProfit, p.NetProfit, args.Reason);
+                p.EntryPrice, (p.TradeType == TradeType.Buy ? p.EntryPrice + p.Pips * Symbol.PipSize : p.EntryPrice - p.Pips * Symbol.PipSize), p.Pips, p.GrossProfit, p.NetProfit, args.Reason);
             Print("SESSION RESULTS | closed trades={0} | wins={1} | losses={2} | realized net P/L={3:F2} | consecutive losses={4}",
                 _sessionTradesClosed, _sessionWins, _sessionLosses, _sessionRealizedNet, _consecutiveLosses);
 
