@@ -84,11 +84,11 @@ export async function executeDigitEvenOdd({
       throw error;
     }
     const contractId = bought?.buy?.contract_id;
-    if (!contractId) throw new Error("BUY_RESPONSE_MISSING_CONTRACT_ID");
-    await onBought({
+    if (!contractId) throw new Error("BUY_RESULT_UNCERTAIN");
+    try { await onBought({
       contractId, proposalId: proposal.id, side, stake,
       buyPrice: Number(bought.buy.buy_price), transactionId: bought.buy.transaction_id
-    });
+    }); } catch { throw new Error("OPEN_CONTRACT_PERSIST_FAILED"); }
 
     const reqId = 81003;
     const finalContract = await new Promise((resolve, reject) => {
@@ -131,7 +131,8 @@ export async function executeDigitEvenOdd({
 }
 
 export async function recordDigitSettlement(storage, session, contractId, result) {
-  const next = settle(session, contractId, result.profit);
+  const latest = await storage.get("session") || session;
+  const next = settle(latest, contractId, result.profit);
   const ledger = await storage.get("trade_ledger") || [];
   ledger.push({
     contractId: String(contractId), side: result.side, stake: result.stake,
@@ -166,7 +167,7 @@ export async function runDemoDigitStep({ storage, env, accountId, session }) {
     return { session: next, result };
   } catch (error) {
     if (error.message === "BUY_RESULT_UNCERTAIN" || error.message === "SETTLEMENT_TIMEOUT" ||
-        error.message === "SETTLEMENT_STREAM_ERROR") {
+        error.message === "SETTLEMENT_STREAM_ERROR" || error.message === "OPEN_CONTRACT_PERSIST_FAILED") {
       const locked = stopSession(pending, error.message);
       await storage.put("session", { ...locked, executionError: error.message });
       throw error;
