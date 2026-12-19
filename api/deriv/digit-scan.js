@@ -22,9 +22,9 @@ function scan() {
         const z = n ? Math.abs(p - 0.5) / Math.sqrt(0.25 / n) : 0;
         const strength = n ? Math.min(100, Math.round(z * 12.5)) : 0;
         const side = even === odd ? "NEUTRAL" : even > odd ? "EVEN" : "ODD";
+        const q = row.quotes || {};
         const breakEven = {EVEN:q.EVEN?.available&&q.EVEN.break_even_win_rate_pct!=null?q.EVEN.break_even_win_rate_pct/100:null,ODD:q.ODD?.available&&q.ODD.break_even_win_rate_pct!=null?q.ODD.break_even_win_rate_pct/100:null};
         const validation = walkForward(digits, breakEven);
-        const q = row.quotes || {};
         const valid = Object.values(q).filter(x => x.available);
         const best = valid.sort((a,b) => b.net_return_pct - a.net_return_pct)[0] || null;
         return {...row, sample_size:n, even_count:even, odd_count:odd,
