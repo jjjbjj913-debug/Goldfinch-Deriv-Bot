@@ -14,26 +14,30 @@ function evaluate(outcomes, be) {
     windows.push({window:k+1,n:part.length,wins:w,rate_pct:+(rate*100).toFixed(2),passed:part.length>=40&&lowerBound(w,part.length)>be+MARGIN});
   }
   const lb=lowerBound(wins,n);
-  return {n,wins,hit_rate_pct:+(wins/n*100).toFixed(2),lower_bound_pct:+(lb*100).toFixed(2),break_even_pct:+(be*100).toFixed(2),windows,ok:n>=200&&lb>be+MARGIN&&windows.every(x=>x.passed)};
+  return {n,wins,hit_rate_pct:n?+(wins/n*100).toFixed(2):0,lower_bound_pct:+(lb*100).toFixed(2),
+    break_even_pct:+(be*100).toFixed(2),windows,ok:n>=200&&lb>be+MARGIN&&windows.every(x=>x.passed)};
 }
-function digit(x){const s=String(x);const m=s.match(/(\d)$/);return m?Number(m[1]):null;}
-function scanDigits(ticks, quotes) {
-  const digits=ticks.map(digit), results=[];
-  for(const type of ["DIGITOVER","DIGITUNDER","DIGITDIFF"]){
-    for(let barrier=0;barrier<=9;barrier++){
-      const q=quotes[type+":"+barrier]; if(!q)continue;
-      const be=q.ask/q.payout; if(!(be>0&&be<1))continue;
-      const outcomes=digits.slice(-HOLDOUT).map(d=>d!==null&&(type==="DIGITOVER"?d>barrier:type==="DIGITUNDER"?d<barrier:d!==barrier));
-      const v=evaluate(outcomes,be);
-      if(v.ok)results.push({contract_type:type,barrier,break_even_pct:+(be*100).toFixed(2),...v,score:v.lower_bound_pct-be*100});
-    }
+function finalDigit(price,pip){
+  const value=Number(price),unit=Number(pip);
+  if(!Number.isFinite(value)||!Number.isFinite(unit)||unit<=0)return null;
+  const units=Math.round(value/unit);
+  return Number.isSafeInteger(units)?Math.abs(units)%10:null;
+}
+function scanDigits(ticks,quotes,pip){
+  const digits=ticks.map(x=>finalDigit(x,pip)),rows=[];
+  for(const type of ["DIGITOVER","DIGITUNDER","DIGITDIFF"])for(let barrier=0;barrier<=9;barrier++){
+    const q=quotes[type+":"+barrier];if(!q)continue;
+    const be=q.ask/q.payout;if(!(be>0&&be<1))continue;
+    const outcomes=digits.slice(-HOLDOUT).map(d=>d!==null&&(type==="DIGITOVER"?d>barrier:type==="DIGITUNDER"?d<barrier:d!==barrier));
+    const v=evaluate(outcomes,be);
+    if(v.ok)rows.push({contract_type:type,barrier,...v,score:v.lower_bound_pct-v.break_even_pct});
   }
-  return results.sort((a,b)=>b.score-a.score);
+  return rows.sort((a,b)=>b.score-a.score);
 }
-function scanRiseFall(ticks, quotes) {
-  const values=ticks.map(Number), outcomes={CALL:[],PUT:[]};
+function scanRiseFall(ticks,quotes){
+  const values=ticks.map(Number),outcomes={CALL:[],PUT:[]};
   for(let i=Math.max(LOOKBACK,values.length-HOLDOUT);i<values.length;i++){
-    const before=values[i-LOOKBACK], now=values[i-1], next=values[i];
+    const before=values[i-LOOKBACK],now=values[i-1],next=values[i];
     if(!Number.isFinite(before)||!Number.isFinite(now)||!Number.isFinite(next)||now===before||next===now)continue;
     const side=now>before?"CALL":"PUT";
     outcomes[side].push(side==="CALL"?next>now:next<now);
@@ -42,47 +46,67 @@ function scanRiseFall(ticks, quotes) {
     const q=quotes[type];if(!q)return null;
     const be=q.ask/q.payout;if(!(be>0&&be<1))return null;
     const v=evaluate(outcomes[type],be);
-    return {...v,contract_type:type,break_even_pct:+(be*100).toFixed(2),score:v.lower_bound_pct-be*100};
+    return {...v,contract_type:type,score:v.lower_bound_pct-v.break_even_pct};
   }).filter(x=>x&&x.ok).sort((a,b)=>b.score-a.score);
 }
-function connectScan(market, stake) {
+function connectScan(market,stake){
  return new Promise((resolve,reject)=>{
-  const ws=new WebSocket(WS_URL), got={}, quotes={}, tickId=81001, symbolsId=81000, ids=[];
-  let done=false, opened=false;
+  const ws=new WebSocket(WS_URL),got={},quotes={},ids=[];
+  const tickId=81001,symbolsId=81000;let done=false,opened=false;
   const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);try{ws.close(1000,"scan complete");}catch{}err?reject(err):resolve(value);};
-  const timer=setTimeout(()=>finish(Error("CONTRACT_SCAN_TIMEOUT")),18000);
-  ws.addEventListener("open",()=>{
-   opened=true;
-   ws.send(JSON.stringify({active_symbols:"brief",req_id:symbolsId}));\n   ws.send(JSON.stringify({ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
-  });
-  ws.addEventListener("message",e=>{
-   let m;try{m=JSON.parse(e.data);}catch{return;}
-   if(m.error && Number(m.req_id)!==tickId && Number(m.req_id)!==symbolsId){got.quoteErrors=got.quoteErrors||{};got.quoteErrors[String(m.req_id)]={code:String(m.error.code||"API_ERROR"),message:String(m.error.message||"")};got.received=(got.received||0)+1;if(got.expected&&got.received===got.expected){const digitRows=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes,got.pipSize);const riseRows=scanRiseFall(got.ticks,quotes);const choices=[...digitRows,...riseRows].sort((a,b)=>b.score-a.score);finish(null,{ok:true,market,tick_count:got.ticks.length,selected:choices[0]||null,candidates:choices.slice(0,12),quote_errors:got.quoteErrors,quote_errors:got.quoteErrors||{},reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});}return;}
-   if(Number(m.req_id)===tickId){
-    const ticks=m.history?.prices||[];
-    if(ticks.length<900)return finish(Error("INSUFFICIENT_TICK_HISTORY"));
+  const complete=()=>{
+    const digits=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes,got.pipSize);
+    const rise=scanRiseFall(got.ticks,quotes),choices=[...digits,...rise].sort((a,b)=>b.score-a.score);
+    finish(null,{ok:true,market,tick_count:got.ticks.length,selected:choices[0]||null,candidates:choices.slice(0,12),
+      quote_errors:got.quoteErrors||{},reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});
+  };
+  const startQuotes=()=>{
+    if(got.quotesStarted||!got.ticks||!got.symbolsReceived)return;
+    got.quotesStarted=true;
+    if(!(got.pipSize>0))return finish(Error("MARKET_PIP_SIZE_MISSING"));
     const types=market==="frxXAUUSD"?["CALL","PUT"]:["CALL","PUT",...["DIGITOVER","DIGITUNDER","DIGITDIFF"].flatMap(t=>Array.from({length:10},(_,b)=>t+":"+b))];
     types.forEach((item,i)=>{
-      const [type,barrier]=item.split(":");
-      const req=81100+i;ids.push(req);
-      ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:type,...(barrier===undefined?{}:{barrier}),currency:"USD",duration:1,duration_unit:"t",underlying_symbol:market,req_id:req}));
+      const [type,barrier]=item.split(":"),req=81100+i;ids.push(req);
+      ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:type,...(barrier===undefined?{}:{barrier}),
+        currency:"USD",duration:1,duration_unit:"t",underlying_symbol:market,req_id:req}));
     });
     got.expected=ids.length;
-   } else if(ids.includes(Number(m.req_id))){
-    const type=ids.indexOf(Number(m.req_id));
-    const index=type;
-    const label=market==="frxXAUUSD"?["CALL","PUT"][index]:index<2?["CALL","PUT"][index]:["DIGITOVER","DIGITUNDER","DIGITDIFF"][Math.floor((index-2)/10)]+":"+(index-2)%10;
-    const p=m.proposal;
-    if(p&&Number(p.ask_price)>0&&Number(p.payout)>0)quotes[label]={ask:Number(p.ask_price),payout:Number(p.payout)};
-    got.received=(got.received||0)+1;
-    if(got.received===got.expected){
-      const digitRows=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes);
-      const riseRows=scanRiseFall(got.ticks,quotes);
-      const choices=[...digitRows,...riseRows];
-      choices.sort((a,b)=>b.score-a.score);
-      finish(null,{ok:true,market,tick_count:got.ticks.length,selected:choices[0]||null,candidates:choices.slice(0,12),reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});
+  };
+  const timer=setTimeout(()=>finish(Error("CONTRACT_SCAN_TIMEOUT")),18000);
+  ws.addEventListener("open",()=>{
+    opened=true;
+    ws.send(JSON.stringify({active_symbols:"brief",req_id:symbolsId}));
+    ws.send(JSON.stringify({ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
+  });
+  ws.addEventListener("message",e=>{
+    let m;try{m=JSON.parse(e.data);}catch{return;}
+    const id=Number(m.req_id);
+    if(m.error){
+      if(id===tickId)return finish(Error("DERIV_"+String(m.error.code||"TICK_HISTORY_ERROR")+":"+String(m.error.message||"")));
+      if(id===symbolsId){got.symbolsReceived=true;got.pipSize=Number(m.pip_size)||null;got.quoteErrors={SYMBOLS:{code:String(m.error.code||"API_ERROR"),message:String(m.error.message||"")}};startQuotes();return;}
+      if(ids.includes(id)){
+        got.quoteErrors=got.quoteErrors||{};got.quoteErrors[id]={code:String(m.error.code||"API_ERROR"),message:String(m.error.message||"")};
+        got.received=(got.received||0)+1;if(got.received===got.expected)complete();return;
+      }
+      return;
     }
-   }
+    if(id===symbolsId){
+      const found=(m.active_symbols||[]).find(x=>x.symbol===market);
+      got.pipSize=Number(found?.pip_size)||Number(m.pip_size)||null;got.symbolsReceived=true;startQuotes();return;
+    }
+    if(id===tickId){
+      got.ticks=m.history?.prices||[];
+      if(got.ticks.length<900)return finish(Error("INSUFFICIENT_TICK_HISTORY"));
+      got.pipSize=got.pipSize||Number(m.pip_size)||null;startQuotes();return;
+    }
+    if(ids.includes(id)){
+      const index=ids.indexOf(id);
+      const label=market==="frxXAUUSD"?["CALL","PUT"][index]:index<2?["CALL","PUT"][index]:
+        ["DIGITOVER","DIGITUNDER","DIGITDIFF"][Math.floor((index-2)/10)]+":"+(index-2)%10;
+      const p=m.proposal;
+      if(p&&Number(p.ask_price)>0&&Number(p.payout)>0)quotes[label]={ask:Number(p.ask_price),payout:Number(p.payout)};
+      got.received=(got.received||0)+1;if(got.received===got.expected)complete();
+    }
   });
   ws.addEventListener("error",()=>finish(Error(opened?"DERIV_WS_ERROR":"DERIV_WS_HANDSHAKE_ERROR")));
   ws.addEventListener("close",()=>{if(!done)finish(Error("DERIV_WS_CLOSED"));});
