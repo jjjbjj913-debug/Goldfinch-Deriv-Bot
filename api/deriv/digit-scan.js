@@ -61,6 +61,8 @@ const symbolOf = x => String(x?.underlying_symbol || x?.symbol || "");
 const nameOf = x => String(x?.underlying_symbol_name || x?.display_name || symbolOf(x));
 const isVolatility = x => /volatility/i.test(nameOf(x)) ||
   /^R_\d+$/.test(symbolOf(x)) || /^1HZ\d+V$/.test(symbolOf(x));
+const isGold = x => /^frxXAUUSD$/i.test(symbolOf(x));
+const isSupportedMarket = x => isVolatility(x) || isGold(x);
 
 export function effectivePipSize(activePipSize, historyPrecision) {
   const active = Number(activePipSize);
@@ -131,8 +133,10 @@ function scan(stake) {
       requests.delete(id);
       if(key==="symbols"){
         const active=Array.isArray(msg.active_symbols)?msg.active_symbols:[];
-        const symbols=active.filter(isVolatility).map(x=>({
-          symbol:symbolOf(x),name:nameOf(x),pip_size:Number(x.pip_size??x.pip)||null
+        const symbols=active.filter(isSupportedMarket).map(x=>({
+          symbol:symbolOf(x),name:isGold(x)?"Gold / US Dollar (XAUUSD)":nameOf(x),
+          asset_class:isGold(x)?"commodity":"synthetic_index",
+          pip_size:Number(x.pip_size??x.pip)||null
         })).filter(x=>x.symbol);
         const selected=symbols.length?symbols:FALLBACK.map(symbol=>({symbol,name:symbol,pip_size:null}));
         for(const s of selected){
