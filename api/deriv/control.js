@@ -55,7 +55,7 @@ export default async function handler(req, res) {
   const command = { action: body.action, telegram_user_id: user.id };
   if (body.action === "start") {
     const { market, stake, takeProfit, stopLoss, maxLossStreak } = body.config || {};
-    if (typeof market !== "string" || !/^(R_(10|25|50|75|100)|1HZ(10|25|50|75|100)V)$/.test(market) ||
+    if (typeof market !== "string" || !/^(R_(10|25|50|75|100)|1HZ(10|25|50|75|100)V|frxXAUUSD)$/.test(market) ||
         !Number.isFinite(stake) || stake < 0.35 || stake > 5 ||
         !Number.isFinite(takeProfit) || takeProfit <= 0 || takeProfit > 100 ||
         !Number.isFinite(stopLoss) || stopLoss <= 0 || stopLoss > 100 ||
