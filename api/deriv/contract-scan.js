@@ -57,7 +57,7 @@ function connectScan(market, stake) {
   });
   ws.addEventListener("message",e=>{
    let m;try{m=JSON.parse(e.data);}catch{return;}
-   if(m.error)return finish(Error("DERIV_"+String(m.error.code||"API_ERROR")));
+   if(m.error && Number(m.req_id)!==tickId){got.quoteErrors=got.quoteErrors||{};got.quoteErrors[String(m.req_id)]={code:String(m.error.code||"API_ERROR"),message:String(m.error.message||"")};got.received=(got.received||0)+1;if(got.expected&&got.received===got.expected){const digitRows=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes);const riseRows=scanRiseFall(got.ticks,quotes);const choices=[...digitRows,...riseRows].sort((a,b)=>b.score-a.score);finish(null,{ok:true,market,tick_count:got.ticks.length,selected:choices[0]||null,candidates:choices.slice(0,12),quote_errors:got.quoteErrors,quote_errors:got.quoteErrors||{},reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});}return;}
    if(Number(m.req_id)===tickId){
     const ticks=m.history?.prices||[];
     if(ticks.length<900)return finish(Error("INSUFFICIENT_TICK_HISTORY"));
