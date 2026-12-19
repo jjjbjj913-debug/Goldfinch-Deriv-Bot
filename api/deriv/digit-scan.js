@@ -4,8 +4,10 @@ const FALLBACK = ["R_10","R_25","R_50","R_75","R_100","1HZ10V","1HZ25V","1HZ50V"
 const MIN_STAKE = 0.35;
 const MAX_STAKE = 5;
 const LOOKBACK = 100;
-const HOLDOUT = 200;
-const MIN_PREDICTIONS = 50;
+const HOLDOUT = 800;
+const MIN_PREDICTIONS = 200;
+const SEGMENT_COUNT = 4;
+const MIN_SEGMENT_PREDICTIONS = 30;
 // Conservative one-sided Wilson bound; Bonferroni-adjusted for 20 side/market comparisons.
 const CONFIDENCE_Z = 2.81;
 const SAFETY_MARGIN = 0.02;
@@ -23,14 +25,21 @@ function walkForward(digits, breakEven) {
       required:LOOKBACK + HOLDOUT, received:digits.length };
   }
   const start = digits.length - HOLDOUT;
-  const stats = { EVEN:{n:0,w:0}, ODD:{n:0,w:0} };
+  const stats = { EVEN:{n:0,w:0,segments:[]}, ODD:{n:0,w:0,segments:[]} };
+  const segmentLength = HOLDOUT / SEGMENT_COUNT;
   for (let i = start; i < digits.length; i++) {
     let even = 0;
     for (let j = i - LOOKBACK; j < i; j++) if (digits[j] % 2 === 0) even++;
     const predicted = even * 2 === LOOKBACK ? null : even * 2 > LOOKBACK ? "EVEN" : "ODD";
     if (!predicted) continue;
-    stats[predicted].n++;
-    if ((digits[i] % 2 === 0) === (predicted === "EVEN")) stats[predicted].w++;
+    const hit = (digits[i] % 2 === 0) === (predicted === "EVEN");
+    const segmentIndex = Math.floor((i - start) / segmentLength);
+    const x = stats[predicted];
+    x.n++;
+    if (hit) x.w++;
+    if (!x.segments[segmentIndex]) x.segments[segmentIndex] = {n:0,w:0};
+    x.segments[segmentIndex].n++;
+    if (hit) x.segments[segmentIndex].w++;
   }
   const currentEven = digits.slice(-LOOKBACK).filter(d => d % 2 === 0).length;
   const currentSide = currentEven * 2 === LOOKBACK ? null : currentEven * 2 > LOOKBACK ? "EVEN" : "ODD";
@@ -38,20 +47,27 @@ function walkForward(digits, breakEven) {
   for (const side of ["EVEN","ODD"]) {
     const x = stats[side], rate = x.n ? x.w / x.n : null;
     const lower = wilsonLower(x.w, x.n), be = breakEven[side];
+    const segments = Array.from({length:SEGMENT_COUNT},(_,index)=>{
+      const part=x.segments[index]||{n:0,w:0}, hitRate=part.n?part.w/part.n:null;
+      return {window:index+1,virtual_predictions:part.n,virtual_wins:part.w,
+        hit_rate_pct:hitRate===null?null:Number((hitRate*100).toFixed(2)),
+        eligible:part.n>=MIN_SEGMENT_PREDICTIONS&&hitRate!==null&&hitRate>be};
+    });
     result[side] = {
       virtual_predictions:x.n, virtual_wins:x.w, virtual_losses:x.n-x.w,
+      segments, consistent:segments.every(part=>part.eligible),
       hit_rate_pct:rate===null?null:Number((rate*100).toFixed(2)),
       conservative_lower_bound_pct:lower===null?null:Number((lower*100).toFixed(2)),
       break_even_pct:be===null?null:Number((be*100).toFixed(2)),
       required_lower_bound_pct:be===null?null:Number(((be+SAFETY_MARGIN)*100).toFixed(2)),
-      eligible:x.n>=MIN_PREDICTIONS && be!==null && lower>be+SAFETY_MARGIN
+      eligible:x.n>=MIN_PREDICTIONS && be!==null && lower>be+SAFETY_MARGIN && segments.every(part=>part.eligible)
     };
   }
   const ok = Boolean(currentSide && result[currentSide].eligible);
   return {
     ok, reason:ok?"WALK_FORWARD_EDGE_VALIDATED":"NO_VALIDATED_WALK_FORWARD_EDGE",
     side:ok?currentSide:null, current_side:currentSide,
-    lookback:LOOKBACK, holdout:HOLDOUT,
+    lookback:LOOKBACK, holdout:HOLDOUT, segment_count:SEGMENT_COUNT, min_segment_predictions:MIN_SEGMENT_PREDICTIONS,
     confidence:"conservative one-sided Wilson bound, z=2.81 (Bonferroni-adjusted for 20 comparisons)",
     safety_margin_pct:SAFETY_MARGIN*100, even:result.EVEN, odd:result.ODD
   };
@@ -120,7 +136,7 @@ function scan(stake) {
         stake, duration:1, duration_unit:"t", reason, scanned:markets.length,
         eligible:markets.filter(x=>x.even_available||x.odd_available).length,
         markets, scanned_at:Date.now(),
-        ranking_basis:"Recent frequency deviation is display-only. Entries require a virtual walk-forward test: 200 held-out ticks, each prediction uses only the prior 100 ticks, at least 50 virtual predictions for the selected side, and a conservative Wilson lower bound above the actual stake's quoted break-even by 2 percentage points.",
+        ranking_basis:"Recent frequency deviation is display-only. Entries require a virtual walk-forward test: 200 held-out ticks, each prediction uses only the prior 100 ticks, 800 held-out ticks are split into four chronological windows, at least 200 virtual predictions and 30 per window are required, every window must beat break-even, and the conservative Wilson lower bound must exceed the actual stake's quoted break-even by 2 percentage points.",
         warning:"Virtual results are historical diagnostics, not proof of a future edge. No qualifying signal means no trade."
       });
     };
@@ -141,7 +157,7 @@ function scan(stake) {
         const selected=symbols.length?symbols:FALLBACK.map(symbol=>({symbol,name:symbol,pip_size:null}));
         for(const s of selected){
           rows.set(s.symbol,{...s,contracts_checked:false,even_available:false,odd_available:false,quotes:{},errors:[],digits:[]});
-          send({ticks_history:s.symbol,count:500,end:"latest",style:"ticks"},"ticks:"+s.symbol);
+          send({ticks_history:s.symbol,count:1500,end:"latest",style:"ticks"},"ticks:"+s.symbol);
           send({contracts_for:s.symbol},"contracts:"+s.symbol);
         }
       } else if(key.startsWith("ticks:")){
