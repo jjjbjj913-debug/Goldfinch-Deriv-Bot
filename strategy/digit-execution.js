@@ -2,6 +2,19 @@ import { markOpen, reserveEntry, settle, stopSession } from "./demo-risk.js";
 
 const API = "https://api.derivws.com";
 const BRIDGE = "https://goldfinch-telegram-miniapp.vercel.app/api/deriv/bridge";
+const SIGNAL_SCAN = "https://goldfinch-telegram-miniapp.vercel.app/api/deriv/digit-scan";
+
+async function getValidatedSide(market) {
+  const response = await fetch(SIGNAL_SCAN, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(32000), cache: "no-store" });
+  if (!response.ok) throw new Error("SIGNAL_SCAN_UNAVAILABLE");
+  const scan = await response.json();
+  if (!scan?.ok || !Array.isArray(scan.markets)) throw new Error("SIGNAL_SCAN_INCOMPLETE");
+  const row = scan.markets.find(x => x.symbol === market);
+  if (!row?.walk_forward?.ok || !["EVEN", "ODD"].includes(row.walk_forward.side)) throw new Error("NO_VALIDATED_WALK_FORWARD_EDGE");
+  const quote = row.quotes?.[row.walk_forward.side];
+  if (!quote?.available || !Number.isFinite(quote.break_even_win_rate_pct)) throw new Error("VALIDATED_SIDE_QUOTE_UNAVAILABLE");
+  return { side: row.walk_forward.side, validation: row.walk_forward };
+}
 
 async function executeThroughVerifiedBridge({env,accountId,market,stake,side}) {
   if(!env.DERIV_PAT||!env.DERIV_APP_ID||!env.GOLDFINCH_CONTROL_KEY) throw new Error("DERIV_BRIDGE_CREDENTIALS_MISSING");
@@ -75,7 +88,8 @@ export async function recordDigitSettlement(storage, session, contractId, result
 
 export async function runDemoDigitStep({ storage, env, accountId, session }) {
   if (!session?.running || session.open) throw new Error("ENTRY_BLOCKED");
-  const side = session.nextSide === "ODD" ? "ODD" : "EVEN";
+  // No entry unless the current market has a walk-forward-validated side.
+  const { side, validation } = await getValidatedSide(session.market);
   const orderId = crypto.randomUUID();
   let pending = reserveEntry(session, orderId);
   pending = { ...pending, nextSide: side === "EVEN" ? "ODD" : "EVEN" };
@@ -92,7 +106,7 @@ export async function runDemoDigitStep({ storage, env, accountId, session }) {
       }
     });
     const next = await recordDigitSettlement(storage, pending, result.contractId, result);
-    if (next.running) await storage.put("session", { ...next, lastTrade: result });
+    if (next.running) await storage.put("session", { ...next, lastTrade: { ...result, signalValidation: validation } });
     return { session: next, result };
   } catch (error) {
     if (error.message === "BUY_RESULT_UNCERTAIN" || error.message === "SETTLEMENT_TIMEOUT" ||
