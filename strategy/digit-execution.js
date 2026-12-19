@@ -131,7 +131,7 @@ export async function runDemoContractStep({storage,env,accountId,session}) {
   await storage.put("session",pending);
   try{
     const result=await executeThroughContractBridge({env,accountId,market:session.market,stake:session.stake,
-      contractType:selected.contract_type,barrier:selected.barrier??null,duration:1,durationUnit:"t"});
+      contractType:selected.contract_type,barrier:selected.barrier??null,duration:selected.duration??1,durationUnit:selected.duration_unit??"t"});
     if(!result.contract_id) throw new Error("BUY_RESULT_UNCERTAIN");
     pending=markOpen(pending,orderId,result.contract_id);
     pending={...pending,open:{...pending.open,side:selected.contract_type,barrier:selected.barrier??null,stake:session.stake}};
