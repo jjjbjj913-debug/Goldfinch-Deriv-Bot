@@ -15,11 +15,8 @@ namespace cAlgo.Robots
         private const double MinVote = 0.60;
         private const double SessionDrawdownLimit = 0.04;
 
-        [Parameter("Enable trading (demo only)", DefaultValue = false)]
+        [Parameter("Enable trading (demo only)", DefaultValue = true)]
         public bool EnableTrading { get; set; }
-
-        [Parameter("Required symbol", DefaultValue = "XAUUSD")]
-        public string RequiredSymbol { get; set; }
 
         [Parameter("Volume (lots)", DefaultValue = 0.01, MinValue = 0.01, Step = 0.01)]
         public double VolumeLots { get; set; }
@@ -41,13 +38,6 @@ namespace cAlgo.Robots
 
         protected override void OnStart()
         {
-            if (!string.Equals(SymbolName, RequiredSymbol, StringComparison.OrdinalIgnoreCase))
-            {
-                Print("BLOCKED: attach only to {0}. Current chart: {1}", RequiredSymbol, SymbolName);
-                Stop();
-                return;
-            }
-
             if (Account.IsLive)
             {
                 Print("BLOCKED: Goldfinch is demo-account only. No orders will be sent.");
@@ -59,7 +49,7 @@ namespace cAlgo.Robots
             _hourBars = MarketData.GetBars(TimeFrame.Hour);
             Positions.Closed += OnPositionClosed;
 
-            Print("GOLDFINCH XAUUSD CFD initialized | DEMO ONLY | enabled={0}", EnableTrading);
+            Print("GOLDFINCH initialized | symbol={0} | DEMO ONLY | enabled={1}", SymbolName, EnableTrading);
             Print("Strategy: rolling parameter selection, validation + blind holdout, H1 trend filter.");
             Print("Risk: one position, SL={0} ATR, TP={1} ATR, halt after {2} consecutive losses or 4% session drawdown.",
                 StopAtr, TargetAtr, MaxConsecutiveLosses);
