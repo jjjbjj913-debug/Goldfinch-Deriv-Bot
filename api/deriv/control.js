@@ -22,7 +22,7 @@ function verifyTelegramInitData(initData, botToken) {
   const entries = [...params.entries()].filter(([key]) => key !== "hash")
     .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const check = entries.map(([key, value]) => key + "=" + value).join("\n");
-  const secret = createHmac("sha256", botToken).update("WebAppData").digest();
+  const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
   const expected = createHmac("sha256", secret).update(check).digest("hex");
   if (!safeEqualHex(expected, supplied)) return { error: "TELEGRAM_HASH_MISMATCH_CHECK_BOT_TOKEN" };
   let user;
