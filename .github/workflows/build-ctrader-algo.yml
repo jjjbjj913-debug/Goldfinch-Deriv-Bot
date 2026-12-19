@@ -1,0 +1,45 @@
+name: Build Goldfinch cTrader Algo
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ctrader-xauusd-cloud
+    paths:
+      - "ctrader/GoldfinchXAUUSD/**"
+      - ".github/workflows/build-ctrader-algo.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore ctrader/GoldfinchXAUUSD/GoldfinchXAUUSD.csproj
+
+      - name: Build cTrader algo
+        run: dotnet build ctrader/GoldfinchXAUUSD/GoldfinchXAUUSD.csproj --configuration Release --no-restore
+
+      - name: Locate generated algo
+        shell: bash
+        run: |
+          find ctrader/GoldfinchXAUUSD -type f -name '*.algo' -print
+          test -n "$(find ctrader/GoldfinchXAUUSD -type f -name '*.algo' -print -quit)"
+
+      - name: Upload .algo artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoldfinchXAUUSD-algo
+          path: ctrader/GoldfinchXAUUSD/**/*.algo
+          if-no-files-found: error
+          retention-days: 14
