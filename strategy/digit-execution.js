@@ -1,133 +1,62 @@
 import { markOpen, reserveEntry, settle, stopSession } from "./demo-risk.js";
 
 const API = "https://api.derivws.com";
-const json = (x) => JSON.stringify(x);
+const BRIDGE = "https://goldfinch-telegram-miniapp.vercel.app/api/deriv/bridge";
 
-function wsRequest(ws, payload, reqId, timeoutMs = 12000) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      ws.removeEventListener("message", onMessage);
-      reject(new Error("DERIV_REQUEST_TIMEOUT"));
-    }, timeoutMs);
-    const onMessage = (event) => {
-      let message;
-      try { message = JSON.parse(event.data); } catch { return; }
-      if (Number(message.req_id) !== reqId) return;
-      clearTimeout(timer);
-      ws.removeEventListener("message", onMessage);
-      if (message.error) reject(new Error(message.error.code || "DERIV_REQUEST_REJECTED"));
-      else resolve(message);
-    };
-    ws.addEventListener("message", onMessage);
-    ws.send(JSON.stringify({ ...payload, req_id: reqId }));
+async function executeThroughVerifiedBridge({env,accountId,market,stake,side}) {
+  if(!env.DERIV_PAT||!env.DERIV_APP_ID||!env.GOLDFINCH_CONTROL_KEY) throw new Error("DERIV_BRIDGE_CREDENTIALS_MISSING");
+  const otpResponse=await fetch(API+"/trading/v1/options/accounts/"+encodeURIComponent(accountId)+"/otp",{
+    method:"POST",
+    headers:{Authorization:"Bearer "+env.DERIV_PAT,"Deriv-App-ID":String(env.DERIV_APP_ID),Accept:"application/json"},
+    signal:AbortSignal.timeout(12000)
   });
-}
-
-async function openDemoSocket(env, accountId) {
-  if (!env.DERIV_PAT || !env.DERIV_APP_ID) throw new Error("DERIV_CREDENTIALS_NOT_CONFIGURED");
-  const response = await fetch(API + "/trading/v1/options/accounts/" + encodeURIComponent(accountId) + "/otp", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + env.DERIV_PAT,
-      "Deriv-App-ID": String(env.DERIV_APP_ID),
-      Accept: "application/json"
-    },
-    signal: AbortSignal.timeout(12000)
-  });
-  if (!response.ok) throw new Error("DERIV_OTP_HTTP_" + response.status);
-  const body = await response.json();
-  const url = body?.data?.url;
-  if (typeof url !== "string" ||
-      !url.startsWith("wss://api.derivws.com/trading/v1/options/ws/demo?")) {
-    throw new Error("DEMO_OTP_URL_REQUIRED");
+  if(!otpResponse.ok) throw new Error("DERIV_OTP_HTTP_"+otpResponse.status);
+  const otpBody=await otpResponse.json();
+  const otpUrl=otpBody?.data?.url;
+  if(typeof otpUrl!=="string"||!otpUrl.startsWith("wss://api.derivws.com/trading/v1/options/ws/demo?")) throw new Error("DEMO_OTP_URL_REQUIRED");
+  const requestBody=JSON.stringify({action:"digit",otp_url:otpUrl,market,stake,side});
+  const stamp=String(Date.now());
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(env.GOLDFINCH_CONTROL_KEY),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const mac=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(stamp+"."+requestBody)));
+  const signature=Array.from(mac,b=>b.toString(16).padStart(2,"0")).join("");
+  let response;
+  try {
+    response=await fetch(BRIDGE,{method:"POST",headers:{"content-type":"application/json","x-goldfinch-timestamp":stamp,"x-goldfinch-signature":signature},body:requestBody,signal:AbortSignal.timeout(45000)});
+  } catch {
+    throw new Error("BUY_RESULT_UNCERTAIN");
   }
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("DERIV_WS_OPEN_TIMEOUT")), 12000);
-    ws.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
-    ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("DERIV_WS_OPEN_FAILED")); }, { once: true });
-  });
-  return ws;
+  let result;
+  try { result=await response.json(); } catch { throw new Error("BRIDGE_INVALID_RESPONSE"); }
+  if(!response.ok||!result.ok) {
+    if(["BUY_RESULT_UNCERTAIN","SETTLEMENT_STREAM_ERROR","SETTLEMENT_PROFIT_MISSING"].includes(result.reason)) throw new Error(result.reason);
+    throw new Error(result.reason||"DERIV_BRIDGE_EXECUTION_FAILED");
+  }
+  return result;
 }
 
 /**
- * Opens exactly one Digit Even/Odd demo contract and waits for settlement.
- * onBought must durably persist the contract ID before settlement tracking begins.
- * BUY_RESULT_UNCERTAIN means the caller must reconcile statement before another buy.
+ * Executes the complete Digit contract lifecycle through the Vercel bridge,
+ * the same network path already verified by the authenticated balance probe.
  */
 export async function executeDigitEvenOdd({
-  env, accountId, market, stake, side, onBought, settlementTimeoutMs = 90000
+  env, accountId, market, stake, side, onBought
 }) {
-  if (!accountId || !/^(R_(10|25|50|75|100)|1HZ(10|25|50|75|100)V)$/.test(market || "") ||
-      !Number.isFinite(stake) || stake < 0.35 || stake > 5 ||
-      !["EVEN", "ODD"].includes(side)) throw new Error("INVALID_DEMO_TRADE_CONFIG");
-
-  const ws = await openDemoSocket(env, accountId);
-  try {
-    const proposalResponse = await wsRequest(ws, {
-      proposal: 1, amount: stake, basis: "stake",
-      contract_type: side === "EVEN" ? "DIGITEVEN" : "DIGITODD",
-      currency: "USD", duration: 1, duration_unit: "t",
-      underlying_symbol: market
-    }, 81001);
-    const proposal = proposalResponse.proposal;
-    if (!proposal?.id || !Number.isFinite(Number(proposal.ask_price)) ||
-        Number(proposal.ask_price) <= 0) throw new Error("INVALID_DIGIT_PROPOSAL");
-
-    let bought;
-    try {
-      bought = await wsRequest(ws, {
-        buy: proposal.id, price: Number(proposal.ask_price)
-      }, 81002, 15000);
-    } catch (error) {
-      if (error.message === "DERIV_REQUEST_TIMEOUT") throw new Error("BUY_RESULT_UNCERTAIN");
-      throw error;
-    }
-    const contractId = bought?.buy?.contract_id;
-    if (!contractId) throw new Error("BUY_RESULT_UNCERTAIN");
-    try { await onBought({
-      contractId, proposalId: proposal.id, side, stake,
-      buyPrice: Number(bought.buy.buy_price), transactionId: bought.buy.transaction_id
-    }); } catch { throw new Error("OPEN_CONTRACT_PERSIST_FAILED"); }
-
-    const reqId = 81003;
-    const finalContract = await new Promise((resolve, reject) => {
-      let finished = false;
-      const finish = (error, value) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        ws.removeEventListener("message", onMessage);
-        if (error) reject(error); else resolve(value);
-      };
-      const timer = setTimeout(() => finish(new Error("SETTLEMENT_TIMEOUT")), settlementTimeoutMs);
-      const onMessage = (event) => {
-        let message;
-        try { message = JSON.parse(event.data); } catch { return; }
-        if (Number(message.req_id) !== reqId) return;
-        if (message.error) return finish(new Error(message.error.code || "SETTLEMENT_STREAM_ERROR"));
-        const contract = message.proposal_open_contract;
-        if (!contract || String(contract.contract_id) !== String(contractId)) return;
-        if (contract.is_sold || contract.is_expired) finish(null, contract);
-      };
-      ws.addEventListener("message", onMessage);
-      ws.send(JSON.stringify({
-        proposal_open_contract: 1, contract_id: contractId, subscribe: 1, req_id: reqId
-      }));
-    });
-
-    const profit = Number(finalContract.profit);
-    if (!Number.isFinite(profit)) throw new Error("SETTLEMENT_PROFIT_MISSING");
-    return {
-      contractId, proposalId: proposal.id, side, stake, profit,
-      status: finalContract.status || (profit >= 0 ? "won" : "lost"),
-      entrySpot: finalContract.entry_tick ?? null,
-      exitSpot: finalContract.exit_tick ?? null,
-      settledAt: Date.now()
-    };
-  } finally {
-    try { ws.close(1000, "Goldfinch demo contract cycle complete"); } catch {}
-  }
+  if(!accountId||!/^(R_(10|25|50|75|100)|1HZ(10|25|50|75|100)V)$/.test(market||"")||
+    !Number.isFinite(stake)||stake<0.35||stake>5||!["EVEN","ODD"].includes(side))
+    throw new Error("INVALID_DEMO_TRADE_CONFIG");
+  const result=await executeThroughVerifiedBridge({env,accountId,market,stake,side});
+  const contractId=result.contract_id;
+  if(!contractId) throw new Error("BUY_RESULT_UNCERTAIN");
+  await onBought({
+    contractId,proposalId:result.proposal_id||null,side,stake,
+    buyPrice:null,transactionId:null
+  });
+  return {
+    contractId,proposalId:result.proposal_id||null,side,stake,
+    profit:Number(result.profit),status:result.status||"settled",
+    entrySpot:result.entry_spot??null,exitSpot:result.exit_spot??null,
+    settledAt:Number(result.settled_at)||Date.now()
+  };
 }
 
 export async function recordDigitSettlement(storage, session, contractId, result) {
