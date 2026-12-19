@@ -18,7 +18,7 @@ const invalid = evaluateDigitParity({
 assert.equal(invalid.reason, "INVALID_INPUT");
 
 const persistentOdd = evaluateDigitParity({
-  digits:Array.from({length:500},(_,i)=>i<421?2:1),
+  digits:Array.from({length:500},(_,i)=>i<380?2:1),
   evenBreakEven:0.60, oddBreakEven:0.60
 });
 assert.equal(persistentOdd.ok,true);
