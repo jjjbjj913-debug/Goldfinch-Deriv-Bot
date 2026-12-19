@@ -4,8 +4,10 @@ const API = "https://api.derivws.com";
 const BRIDGE = "https://goldfinch-telegram-miniapp.vercel.app/api/deriv/bridge";
 const SIGNAL_SCAN = "https://goldfinch-telegram-miniapp.vercel.app/api/deriv/digit-scan";
 
-async function getValidatedSide(market) {
-  const response = await fetch(SIGNAL_SCAN, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(32000), cache: "no-store" });
+async function getValidatedSide(market, stake) {
+  const scanUrl = new URL(SIGNAL_SCAN);
+  scanUrl.searchParams.set("stake", String(stake));
+  const response = await fetch(scanUrl.toString(), { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(32000), cache: "no-store" });
   if (!response.ok) throw new Error("SIGNAL_SCAN_UNAVAILABLE");
   const scan = await response.json();
   if (!scan?.ok || !Array.isArray(scan.markets)) throw new Error("SIGNAL_SCAN_INCOMPLETE");
@@ -89,7 +91,7 @@ export async function recordDigitSettlement(storage, session, contractId, result
 export async function runDemoDigitStep({ storage, env, accountId, session }) {
   if (!session?.running || session.open) throw new Error("ENTRY_BLOCKED");
   // No entry unless the current market has a walk-forward-validated side.
-  const signal = await getValidatedSide(session.market);
+  const signal = await getValidatedSide(session.market, session.stake);
   if (!signal) return { session, skipped: true, reason: "NO_VALIDATED_WALK_FORWARD_EDGE" };
   const { side, validation } = signal;
   const orderId = crypto.randomUUID();
