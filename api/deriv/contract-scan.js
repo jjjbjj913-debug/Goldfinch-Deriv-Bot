@@ -45,7 +45,7 @@ function scanDigits(ticks,quotes,pip){
   }
   return rows.sort((a,b)=>b.score-a.score);
 }
-function scanRiseFall(ticks,quotes){
+function scanRiseFall(ticks,quotes,market){
   const values=ticks.map(Number),outcomes={CALL:[],PUT:[]};
   for(let i=Math.max(LOOKBACK,values.length-HOLDOUT);i<values.length;i++){
     const before=values[i-LOOKBACK],now=values[i-1],next=values[i];
@@ -67,7 +67,7 @@ function connectScan(market,stake){
   const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);try{ws.close(1000,"scan complete");}catch{}err?reject(err):resolve(value);};
   const complete=()=>{
     const digits=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes,got.pipSize);
-    const rise=scanRiseFall(got.ticks,quotes),choices=[...digits,...rise].sort((a,b)=>b.score-a.score);
+    const rise=scanRiseFall(got.ticks,quotes,market),choices=[...digits,...rise].sort((a,b)=>b.score-a.score);
     const sample=market==="frxXAUUSD"?[]:got.ticks.slice(-HOLDOUT).map(x=>finalDigit(x,got.pipSize));
     const distribution=Array(10).fill(0);for(const d of sample)if(d!==null)distribution[d]++;
     finish(null,{ok:true,market,tick_count:got.ticks.length,pip_size:got.pipSize,digit_distribution:distribution,
@@ -127,8 +127,8 @@ function connectScan(market,stake){
       got.received=(got.received||0)+1;if(got.received===got.expected)complete();
     }
   });
-  ws.addEventListener("error",()=>finish(Error(opened?"DERIV_WS_ERROR":"DERIV_WS_HANDSHAKE_ERROR")));
-  ws.addEventListener("close",()=>{if(!done)finish(Error("DERIV_WS_CLOSED"));});
+  ws.addEventListener("error",e=>finish(Error((opened?"DERIV_WS_ERROR":"DERIV_WS_HANDSHAKE_ERROR")+":"+String(e?.message||e?.error?.message||"NO_EVENT_DETAIL"))));
+  ws.addEventListener("close",e=>{if(!done)finish(Error("DERIV_WS_CLOSED:"+String(e?.code||"UNKNOWN")+":"+String(e?.reason||"")));});
  });
 }
 export default async function handler(req,res){
