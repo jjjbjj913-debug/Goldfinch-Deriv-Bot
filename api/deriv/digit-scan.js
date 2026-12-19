@@ -62,6 +62,14 @@ const nameOf = x => String(x?.underlying_symbol_name || x?.display_name || symbo
 const isVolatility = x => /volatility/i.test(nameOf(x)) ||
   /^R_\d+$/.test(symbolOf(x)) || /^1HZ\d+V$/.test(symbolOf(x));
 
+export export function effectivePipSize(activePipSize, historyPrecision) {
+  const active = Number(activePipSize);
+  if (Number.isFinite(active) && active > 0) return active;
+  const precision = Number(historyPrecision);
+  if (!Number.isInteger(precision) || precision < 0 || precision > 10) return null;
+  return 10 ** -precision;
+}
+
 export function finalDigit(price, pipSize) {
   const value = Number(price), pip = Number(pipSize);
   if (!Number.isFinite(value) || !Number.isFinite(pip) || pip <= 0) return null;
@@ -136,8 +144,8 @@ function scan(stake) {
         const symbol=key.slice(6), row=rows.get(symbol);
         if(row&&!msg.error){
           const prices=msg?.history?.prices||[];
-          const pipSize=Number(msg.pip_size??row.pip_size);
-          row.pip_size=Number.isFinite(pipSize)&&pipSize>0?pipSize:null;
+          const pipSize=effectivePipSize(row.pip_size,msg.pip_size);
+          row.pip_size=pipSize;
           if(!row.pip_size){
             row.errors.push({stage:"ticks_history",message:"PIP_SIZE_MISSING"});
             row.digits=[];
