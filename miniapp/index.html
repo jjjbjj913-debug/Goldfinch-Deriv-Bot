@@ -30,7 +30,7 @@ main{max-width:620px;margin:auto;padding:18px 16px 36px}.top{display:flex;align-
 <div class="section">SESSION CONTROLS</div><div class="actions"><button class="btn start" id="start" disabled>Start demo</button><button class="btn stop" id="stop" disabled>Stop</button></div>
 <p class="notice" id="lock">Controls remain locked until account verification, a persistent worker heartbeat, demo connection and trading safeguards are verified. No trades can be opened from this screen.</p>
 <nav class="tabs"><button class="tab active" data-tab="overview">Overview</button><button class="tab" data-tab="trades">Trades</button><button class="tab" data-tab="account">Account</button></nav>
-<section class="panel" id="overview"><div class="row"><span>Worker heartbeat</span><b id="heartbeat">Checking…</b></div><div class="row"><span>Deriv connection</span><b id="connection">Checking…</b></div><div class="row"><span>Gold Options market</span><b id="marketStatus">Checking…</b></div><div class="row"><span>Volatility 10 market</span><b id="volatilityStatus">Checking…</b></div><div class="row"><span>Volatility 10 USD 1 quotes</span><b id="volatilityQuotes">Checking…</b></div><div class="row"><span>Rolling v8 signal</span><b id="scanner">Waiting…</b></div><div class="row"><span>Contract quote</span><b id="proposalStatus">Checking…</b></div><div class="row"><span>Trading state</span><b>STOPPED</b></div><div class="row"><span>Execution mode</span><b>DEMO_ONLY</b></div></section>
+<section class="panel" id="overview"><div class="row"><span>Worker heartbeat</span><b id="heartbeat">Checking…</b></div><div class="row"><span>Deriv connection</span><b id="connection">Checking…</b></div><div class="row"><span>Gold Options market</span><b id="marketStatus">Checking…</b></div><div class="row"><span>Volatility 10 market</span><b id="volatilityStatus">Checking…</b></div><div class="row"><span>Volatility 10 USD 1 quotes</span><b id="volatilityQuotes">Checking…</b></div><div class="row"><span>Rolling v8 signal</span><b id="scanner">Waiting…</b></div><div class="row"><span>Contract quote</span><b id="proposalStatus">Checking…</b></div><div class="row"><span>Trading state</span><b id="tradingState">STOPPED</b></div><div class="row"><span>Execution mode</span><b>DEMO_ONLY</b></div></section>
 <section class="panel" id="trades" hidden><p>Trade history is not available yet. The trading engine remains stopped.</p></section>
 <section class="panel" id="account" hidden><div class="row"><span>Account verification</span><b id="accountVerify">Checking…</b></div><div class="row"><span>Account ID</span><b id="accountId">Not available</b></div><div class="row"><span>Account type</span><b id="accountType">Demo only</b></div><div class="row"><span>Currency</span><b id="currency">Not available</b></div><div class="row"><span>Balance</span><b id="accountBalance">Not available</b></div><div class="row"><span>Connection diagnostic</span><b id="diagnostic">Waiting for worker</b></div></section>
 <footer>GOLDFINCH · DEMO ENVIRONMENT · TRADING LOCKED</footer>
@@ -60,7 +60,7 @@ main{max-width:620px;margin:auto;padding:18px 16px 36px}.top{display:flex;align-
    const running=!!s.running;const status=s.status|| (running?'RUNNING':'STOPPED');
    el('session').textContent='Session: '+status+' · DEMO ONLY · P&L '+money(Number(s.session_pnl??s.pnl??0),'USD')+' · losses '+(s.consecutive_losses??s.losses??0)+'/3';
    el('trades').textContent=String(s.trade_ledger_count??0);
-   el('lock').textContent=running?'Demo execution is active. One open contract maximum; it will stop after 3 consecutive losses or the 4% session drawdown limit.':(s.stop_reason?'Stopped: '+s.stop_reason+'. Press Start manually when ready.':'Demo execution is ready. Start begins the alternating Digit Even/Odd demo cycle.');
+   el('tradingState').textContent=status;el('lock').textContent=running?'Engine confirmed RUNNING. One open contract maximum; it will stop after 3 consecutive losses or the 4% session drawdown limit.':(s.stop_reason?'Engine STOPPED: '+s.stop_reason+'. Press Start manually when ready.':'Engine STOPPED. Demo execution is ready for a manual start.');
    startBtn.disabled=running||!engineReady||!initData();stopBtn.disabled=!running;
  }
  let engineReady=false,controlBusy=false;
@@ -80,7 +80,7 @@ main{max-width:620px;margin:auto;padding:18px 16px 36px}.top{display:flex;align-
      if(!Number.isFinite(stake)||stake<0.35||stake>5)throw Error('Stake must be between $0.35 and $5.');
      if(!Number.isFinite(takeProfit)||takeProfit<=0||takeProfit>100||!Number.isFinite(stopLoss)||stopLoss<=0||stopLoss>100||maxLossStreak!==3)throw Error('Check take profit, stop loss and the fixed 3-loss stop.');
      const s=await control('start',{market,stake,takeProfit,stopLoss,maxLossStreak,currency:'USD',accountType:'demo'});
-     showSession(s);el('lock').textContent='Demo session started. The engine is requesting a Digit Even/Odd proposal.';
+     showSession(s);el('lock').textContent='Start request accepted. Waiting for the engine to confirm its live state…';setTimeout(refreshControl,1500);
    }catch(e){el('lock').textContent='Could not start: '+(e.message||'unknown error');await refreshControl();}
    finally{controlBusy=false;}
  });
