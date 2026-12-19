@@ -277,95 +277,101 @@ namespace cAlgo.Robots
             int validationEnd = first + (int)(usable * 0.80);
             double buyWeight = 0, sellWeight = 0;
             Candidate bestBuy = null, bestSell = null;
-            int validatedCandidates = 0;
-            int testedCombinations = 0;
-            int rejectedNoSignal = 0;
-            int rejectedInsufficient = 0;
-            int rejectedPerformance = 0;
+            int accepted = 0, tested = 0;
+            int rejectedNoSignal = 0, rejectedInsufficient = 0, rejectedPerformance = 0;
             DateTime lastProgressLog = DateTime.UtcNow;
 
             // 19 fast periods x 40 slow periods x 20 momentum periods x 2 directions = 30,400 candidates.
-            // The user-configurable cap bounds CPU use on cTrader Cloud.
-            for (int fast = 2; fast <= 20 && testedCombinations < MaxCombinationsPerScan; fast++)
-            for (int slow = 22; slow <= 100 && testedCombinations < MaxCombinationsPerScan; slow += 2)
-            for (int momentum = 1; momentum <= 20 && testedCombinations < MaxCombinationsPerScan; momentum++)
-            for (int reverse = 0; reverse <= 1 && testedCombinations < MaxCombinationsPerScan; reverse++)
+            // A configurable cap keeps optimization bounded on cTrader Cloud.
+            for (int fast = 2; fast <= 20 && tested < MaxCombinationsPerScan; fast++)
+            for (int slow = 22; slow <= 100 && tested < MaxCombinationsPerScan; slow += 2)
+            for (int momentum = 1; momentum <= 20 && tested < MaxCombinationsPerScan; momentum++)
+            for (int reverse = 0; reverse <= 1 && tested < MaxCombinationsPerScan; reverse++)
             {
-                testedCombinations++;
+                tested++;
                 bool isReverse = reverse == 1;
-                int nowDirection = SignalAt(current, fast, slow, momentum, isReverse);
-                if (nowDirection == 0)
+                int direction = SignalAt(current, fast, slow, momentum, isReverse);
+
+                if (direction == 0)
+                {
                     rejectedNoSignal++;
-                else
-                {
-
-                Metrics fit = Evaluate(first, fitEnd - Horizon, fast, slow, momentum, isReverse);
-                Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, isReverse);
-                Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1, fast, slow, momentum, isReverse);
-
-                if (fit.Count < 8 || validation.Count < 4 || blind.Count < 3)
-                    rejectedInsufficient++;
-                else if (fit.Expectancy <= 0 || validation.Expectancy <= 0 || blind.Expectancy <= 0 ||
-                         fit.WinRate < 0.48 || validation.WinRate < 0.48 || blind.WinRate < 0.48)
-                    rejectedPerformance++;
-                else
-                {
-                    double score = Math.Min(fit.Expectancy, Math.Min(validation.Expectancy, blind.Expectancy));
-                    if (score <= 0)
-                        rejectedPerformance++;
-                    else
-                    {
-
-                validatedCandidates++;
-                Print("CANDIDATE PASS: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
-                    nowDirection > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
-                    fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
-                    blind.Expectancy, blind.WinRate, score);
-
-                Candidate candidate = new Candidate
-                {
-                    Fast = fast, Slow = slow, Momentum = momentum, Reverse = isReverse,
-                    Direction = nowDirection, Score = score
-                };
-
-                    if (nowDirection > 0)
-                    {
-                        buyWeight += score;
-                        if (bestBuy == null || score > bestBuy.Score) bestBuy = candidate;
-                    }
-                    else
-                    {
-                        sellWeight += score;
-                        if (bestSell == null || score > bestSell.Score) bestSell = candidate;
-                    }
                 }
+                else
+                {
+                    Metrics fit = Evaluate(first, fitEnd - Horizon, fast, slow, momentum, isReverse);
+                    Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, isReverse);
+                    Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1, fast, slow, momentum, isReverse);
+
+                    if (fit.Count < 8 || validation.Count < 4 || blind.Count < 3)
+                    {
+                        rejectedInsufficient++;
+                    }
+                    else if (fit.Expectancy <= 0 || validation.Expectancy <= 0 || blind.Expectancy <= 0 ||
+                             fit.WinRate < 0.48 || validation.WinRate < 0.48 || blind.WinRate < 0.48)
+                    {
+                        rejectedPerformance++;
+                    }
+                    else
+                    {
+                        double score = Math.Min(fit.Expectancy, Math.Min(validation.Expectancy, blind.Expectancy));
+                        if (score <= 0)
+                        {
+                            rejectedPerformance++;
+                        }
+                        else
+                        {
+                            accepted++;
+                            Print("CANDIDATE ACCEPTED: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
+                                direction > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
+                                fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
+                                blind.Expectancy, blind.WinRate, score);
+
+                            Candidate candidate = new Candidate
+                            {
+                                Fast = fast, Slow = slow, Momentum = momentum, Reverse = isReverse,
+                                Direction = direction, Score = score
+                            };
+
+                            if (direction > 0)
+                            {
+                                buyWeight += score;
+                                if (bestBuy == null || score > bestBuy.Score) bestBuy = candidate;
+                            }
+                            else
+                            {
+                                sellWeight += score;
+                                if (bestSell == null || score > bestSell.Score) bestSell = candidate;
+                            }
+                        }
+                    }
                 }
 
                 if ((DateTime.UtcNow - lastProgressLog).TotalSeconds >= 1.0)
                 {
                     Print("OPTIMIZER PROGRESS: tested={0}/{1} | accepted={2} | rejected={3} (no signal={4}, insufficient samples={5}, weak/out-of-sample={6}) | BUY weight={7:F3} | SELL weight={8:F3}.",
-                        testedCombinations, MaxCombinationsPerScan, validatedCandidates,
-                        testedCombinations - validatedCandidates, rejectedNoSignal, rejectedInsufficient,
-                        rejectedPerformance, buyWeight, sellWeight);
+                        tested, MaxCombinationsPerScan, accepted, tested - accepted,
+                        rejectedNoSignal, rejectedInsufficient, rejectedPerformance, buyWeight, sellWeight);
                     lastProgressLog = DateTime.UtcNow;
                 }
             }
 
             Print("OPTIMIZER COMPLETE: tested={0} | accepted={1} | rejected={2} (no signal={3}, insufficient samples={4}, weak/out-of-sample={5}).",
-                testedCombinations, validatedCandidates, testedCombinations - validatedCandidates,
-                rejectedNoSignal, rejectedInsufficient, rejectedPerformance);
+                tested, accepted, tested - accepted, rejectedNoSignal, rejectedInsufficient, rejectedPerformance);
 
             double total = buyWeight + sellWeight;
             ScanResult result = new ScanResult
             {
                 CandlesScanned = current - first + 1,
-                ValidatedCandidates = validatedCandidates,
+                ValidatedCandidates = accepted,
                 BuyWeight = buyWeight,
                 SellWeight = sellWeight
             };
 
             if (total <= 0)
+            {
+                Print("DIRECTION RESULT: NONE | no candidate passed all three evaluation windows.");
                 return result;
+            }
 
             double buyShare = buyWeight / total;
             double sellShare = sellWeight / total;
@@ -375,13 +381,19 @@ namespace cAlgo.Robots
             else if (sellShare >= MinVote && bestSell != null)
                 selected = bestSell;
 
+            Print("DIRECTION RANKING: BUY={0:P1} (weight {1:F3}) | SELL={2:P1} (weight {3:F3}) | threshold={4:P0}.",
+                buyShare, buyWeight, sellShare, sellWeight, MinVote);
+
             if (selected == null)
+            {
+                Print("DIRECTION RESULT: NONE | neither side reached the required consensus.");
                 return result;
+            }
 
             result.Direction = selected.Direction;
             result.VoteShare = selected.Direction > 0 ? buyShare : sellShare;
             result.Score = selected.Score;
-            Print("BEST SIGNAL: {0} | fast={1} slow={2} momentum={3} reverse={4} | vote={5:P0} | score={6:F3}R.",
+            Print("BEST SIGNAL: {0} | fast={1} slow={2} momentum={3} reverse={4} | vote={5:P1} | score={6:F3}R.",
                 selected.Direction > 0 ? "BUY" : "SELL", selected.Fast, selected.Slow,
                 selected.Momentum, selected.Reverse, result.VoteShare, result.Score);
             return result;
