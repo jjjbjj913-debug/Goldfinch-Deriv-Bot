@@ -1,19 +1,32 @@
-# Goldfinch cTrader migration
+# Goldfinch XAUUSD cTrader cBot
 
-## Current status
+## Implementation status
 
-This branch adds the initial cTrader cloud build pipeline without changing the existing Deriv Options production deployment.
+This branch contains a native cTrader C# cBot for XAUUSD CFD demo testing. It does not use Telegram, Vercel, Cloudflare, Deriv, a VPS, or an external signal service.
 
-The first cBot is an integration shell, not a trading strategy. It is XAUUSD-only, refuses live accounts, and submits no orders. This is intentional: the existing rolling-v8 module was written for timed Deriv CALL/PUT contracts. Its signal-selection logic must be ported and validated for cTrader CFD positions, with price-based SL/TP and durable loss tracking, before execution is enabled.
+The CFD implementation is an adaptation of the rolling-v8 research ideas, not a byte-for-byte translation of Deriv CALL/PUT execution. It searches a bounded set of moving-average/momentum rules on rolling historical bars, requires positive fit, validation, and blind-holdout expectancy, requires 60% directional weighted consensus, applies an H1 trend filter and a volatility-regime filter, then uses ATR-based stop-loss and take-profit.
+
+## Safety controls
+
+- Refuses to start on a live account.
+- Stops if attached to a symbol other than the exact configured symbol (default XAUUSD).
+- Trading is disabled by default. The user must explicitly enable it in the cBot parameters.
+- One Goldfinch position maximum.
+- Default volume 0.01 lots; broker minimum/volume normalization is checked.
+- Initial stop loss 1.5 ATR; default take profit 1.0 ATR.
+- Stops the cBot after three consecutive losing positions; a manual restart is required.
+- 30-minute default cooldown after a closed trade.
+- Stops after a 4% session-equity drawdown.
+- Backtest resolves a candle that touches both stop and target as a stop (conservative tie-break).
+
+The three-loss counter and session drawdown baseline are in-memory for the current cBot run. They reset when the instance is restarted. Do not restart after a risk halt without reviewing the demo results.
 
 ## Build
 
-GitHub Actions workflow: Build Goldfinch cTrader Algo.
+GitHub Actions workflow: **Build Goldfinch cTrader Algo**. Run it manually from the Actions tab or push a change to this branch. A successful workflow should publish the `GoldfinchXAUUSD-algo` artifact containing `GoldfinchXAUUSD.algo`.
 
-Run it manually from Actions or push changes to this branch. A successful build publishes a GoldfinchXAUUSD-algo artifact containing the .algo file.
+The project targets .NET 6, matching cTrader Automate's documented runtime, and uses the official `cTrader.Automate` NuGet package.
 
-## Cloud constraints
+## Important testing notes
 
-cTrader cloud cBots can run independently of the phone. However, cTrader documents that HTTP requests are not sent in cloud execution; WebSocket is restricted to port 25345 on production cloud servers. Therefore the existing Telegram/Vercel/Cloudflare control channel cannot simply be called over ordinary HTTPS from a cloud cBot. A supported relay design must be validated before promising remote Telegram start/stop or live telemetry.
-
-Do not enable trading or upload this scaffold as a live strategy.
+A successful compile proves only that the algo builds. It does not prove profitability or correct behavior on every broker's XAUUSD contract. First run a cTrader backtest and then a demo cloud instance. Check the broker's XAUUSD symbol name, pip size, minimum volume, spread, commission, and execution rules. Do not use a live account.
