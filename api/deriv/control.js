@@ -18,9 +18,9 @@ function verifyTelegramInitData(initData, botToken) {
   if (!supplied || !Number.isSafeInteger(authDate) ||
       Math.abs(Date.now() / 1000 - authDate) > 3600) return null;
   const entries = [...params.entries()].filter(([key]) => key !== "hash")
-    .sort(([a], [b]) => a.localeCompare(b));
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const check = entries.map(([key, value]) => key + "=" + value).join("\n");
-  const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+  const secret = createHmac("sha256", botToken).update("WebAppData").digest();
   const expected = createHmac("sha256", secret).update(check).digest("hex");
   if (!safeEqualHex(expected, supplied)) return null;
   let user;
