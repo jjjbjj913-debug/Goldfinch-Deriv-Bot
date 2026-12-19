@@ -35,6 +35,8 @@ function scanDigits(ticks,quotes,pip){
   if(valid.length<900||counts.filter(x=>x>0).length<9||Math.max(...counts)/valid.length>0.25)return [];
   const rows=[];
   for(const type of ["DIGITOVER","DIGITUNDER","DIGITDIFF"])for(let barrier=0;barrier<=9;barrier++){
+    if(type==="DIGITOVER"&&barrier>8)continue;
+    if(type==="DIGITUNDER"&&barrier<1)continue;
     const q=quotes[type+":"+barrier];if(!q)continue;
     const be=q.ask/q.payout;if(!(be>0&&be<1))continue;
     const outcomes=digits.slice(-HOLDOUT).map(d=>d!==null&&(type==="DIGITOVER"?d>barrier:type==="DIGITUNDER"?d<barrier:d!==barrier));
@@ -66,16 +68,25 @@ function connectScan(market,stake){
   const complete=()=>{
     const digits=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes,got.pipSize);
     const rise=scanRiseFall(got.ticks,quotes),choices=[...digits,...rise].sort((a,b)=>b.score-a.score);
-    finish(null,{ok:true,market,tick_count:got.ticks.length,selected:choices[0]||null,candidates:choices.slice(0,12),
-      quote_errors:got.quoteErrors||{},reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});
+    const sample=market==="frxXAUUSD"?[]:got.ticks.slice(-HOLDOUT).map(x=>finalDigit(x,got.pipSize));
+    const distribution=Array(10).fill(0);for(const d of sample)if(d!==null)distribution[d]++;
+    finish(null,{ok:true,market,tick_count:got.ticks.length,pip_size:got.pipSize,digit_distribution:distribution,
+      selected:choices[0]||null,candidates:choices.slice(0,12),quote_errors:got.quoteErrors||{},
+      reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});
   };
   const startQuotes=()=>{
     if(got.quotesStarted||!got.ticks||!got.symbolsReceived)return;
     got.quotesStarted=true;
     if(!(got.pipSize>0))return finish(Error("MARKET_PIP_SIZE_MISSING"));
-    const types=market==="frxXAUUSD"?["CALL","PUT"]:["CALL","PUT",...["DIGITOVER","DIGITUNDER","DIGITDIFF"].flatMap(t=>Array.from({length:10},(_,b)=>t+":"+b))];
+    const digitItems=market==="frxXAUUSD"?[]:[
+      ...Array.from({length:9},(_,b)=>"DIGITOVER:"+b),
+      ...Array.from({length:9},(_,i)=>"DIGITUNDER:"+(i+1)),
+      ...Array.from({length:10},(_,b)=>"DIGITDIFF:"+b)
+    ];
+    const types=["CALL","PUT",...digitItems];
+    got.labels={};
     types.forEach((item,i)=>{
-      const [type,barrier]=item.split(":"),req=81100+i;ids.push(req);
+      const [type,barrier]=item.split(":"),req=81100+i;ids.push(req);got.labels[req]=item;
       ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:type,...(barrier===undefined?{}:{barrier}),
         currency:"USD",duration:1,duration_unit:"t",underlying_symbol:market,req_id:req}));
     });
@@ -109,9 +120,7 @@ function connectScan(market,stake){
       got.pipSize=got.pipSize||Number(m.pip_size)||null;startQuotes();return;
     }
     if(ids.includes(id)){
-      const index=ids.indexOf(id);
-      const label=market==="frxXAUUSD"?["CALL","PUT"][index]:index<2?["CALL","PUT"][index]:
-        ["DIGITOVER","DIGITUNDER","DIGITDIFF"][Math.floor((index-2)/10)]+":"+(index-2)%10;
+      const label=got.labels[id];
       const p=m.proposal;
       if(p&&Number(p.ask_price)>0&&Number(p.payout)>0)quotes[label]={ask:Number(p.ask_price),payout:Number(p.payout)};
       got.received=(got.received||0)+1;if(got.received===got.expected)complete();
