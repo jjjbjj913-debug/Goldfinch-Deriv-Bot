@@ -58,6 +58,7 @@ namespace cAlgo.Robots
             _sessionStartEquity = Account.Equity;
             _hourBars = MarketData.GetBars(TimeFrame.Hour);
             Positions.Closed += OnPositionClosed;
+            Timer.Start(TimeSpan.FromSeconds(5));
 
             Print("GOLDFINCH initialized | symbol={0} | DEMO ONLY | enabled={1}", SymbolName, EnableTrading);
             Print("Strategy: scans up to {0} recent {1} candles; broad optimizer up to {2} parameter combinations, with fit/validation/blind holdout and H1 trend filter.",
@@ -102,6 +103,18 @@ namespace cAlgo.Robots
                 Print("CYCLE RESTART: all Goldfinch positions are closed; immediately rescanning the latest 500 candles.");
                 OnBarClosed();
             }
+        }
+
+        protected override void OnTimer()
+        {
+            Position[] open = Positions.FindAll(BotLabel, SymbolName);
+            double floatingNet = 0.0;
+            foreach (Position position in open)
+                floatingNet += position.NetProfit;
+
+            Print("GOLDFINCH HEARTBEAT | time={0:HH:mm:ss} UTC | symbol={1} | balance={2:F2} | equity={3:F2} | open positions={4} | floating net={5:F2} | trading={6} | state={7}",
+                Server.Time, SymbolName, Account.Balance, Account.Equity, open.Length,
+                floatingNet, EnableTrading, _halted ? "HALTED" : "RUNNING");
         }
 
         protected override void OnBarClosed()
