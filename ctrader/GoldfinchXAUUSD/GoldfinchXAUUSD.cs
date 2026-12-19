@@ -10,7 +10,7 @@ namespace cAlgo.Robots
         private const string BotLabel = "GOLDFINCH_XAUUSD";
         private const int AtrPeriod = 14;
         private const int Horizon = 5;
-        private const int HistoryWindow = 240;
+        private const int HistoryWindow = 500;
         private const double StopAtr = 1.5;
         private const double MinVote = 0.60;
         private const double SessionDrawdownLimit = 0.04;
@@ -21,13 +21,19 @@ namespace cAlgo.Robots
         [Parameter("Volume (lots)", DefaultValue = 0.01, MinValue = 0.01, Step = 0.01)]
         public double VolumeLots { get; set; }
 
+        [Parameter("Orders per signal", DefaultValue = 3, MinValue = 1, MaxValue = 5)]
+        public int OrdersPerSignal { get; set; }
+
+        [Parameter("Maximum open positions", DefaultValue = 3, MinValue = 1, MaxValue = 10)]
+        public int MaxOpenPositions { get; set; }
+
         [Parameter("Take profit (ATR)", DefaultValue = 1.0, MinValue = 0.5, MaxValue = 2.0, Step = 0.1)]
         public double TargetAtr { get; set; }
 
         [Parameter("Maximum consecutive losses", DefaultValue = 3, MinValue = 1, MaxValue = 3)]
         public int MaxConsecutiveLosses { get; set; }
 
-        [Parameter("Cooldown after trade (minutes)", DefaultValue = 30, MinValue = 0, MaxValue = 240)]
+        [Parameter("Cooldown after trade (minutes)", DefaultValue = 1, MinValue = 0, MaxValue = 240)]
         public int CooldownMinutes { get; set; }
 
         private Bars _hourBars;
@@ -50,17 +56,42 @@ namespace cAlgo.Robots
             Positions.Closed += OnPositionClosed;
 
             Print("GOLDFINCH initialized | symbol={0} | DEMO ONLY | enabled={1}", SymbolName, EnableTrading);
-            Print("Strategy: rolling parameter selection, validation + blind holdout, H1 trend filter.");
-            Print("Risk: one position, SL={0} ATR, TP={1} ATR, halt after {2} consecutive losses or 4% session drawdown.",
+            Print("Strategy: scans up to {0} recent {1} candles; rolling parameter selection, validation + blind holdout, H1 trend filter.",
+                HistoryWindow, TimeFrame);
+            Print("Execution: {0} orders per signal, max {1} open positions; close each position when net profit > 0.00.",
+                OrdersPerSignal, MaxOpenPositions);
+            Print("Risk: SL={0} ATR, fallback TP={1} ATR, halt after {2} consecutive losses or 4% session drawdown.",
                 StopAtr, TargetAtr, MaxConsecutiveLosses);
 
             if (!EnableTrading)
                 Print("SAFE MODE: Enable trading is false. Signals will be scanned but no orders will be placed.");
         }
 
+        protected override void OnTick()
+        {
+            if (_halted)
+                return;
+
+            Position[] open = Positions.FindAll(BotLabel, SymbolName);
+            foreach (Position position in open)
+            {
+                if (position.NetProfit <= 0.0)
+                    continue;
+
+                Print("PROFIT EXIT TRIGGER: position={0} net={1:F2}; closing because net profit is above 0.00.",
+                    position.Id, position.NetProfit);
+                TradeResult close = ClosePosition(position);
+                if (close == null || !close.IsSuccessful)
+                    Print("PROFIT EXIT FAILED: position={0} error={1}",
+                        position.Id, close == null ? "no trade result" : close.Error.ToString());
+                else
+                    Print("PROFIT EXIT SUCCEEDED: position={0}.", position.Id);
+            }
+        }
+
         protected override void OnBarClosed()
         {
-            if (_halted || Bars.Count < 280 || _hourBars == null || _hourBars.Count < 55)
+            if (_halted || Bars.Count < 550 || _hourBars == null || _hourBars.Count < 55)
                 return;
 
             if (Account.IsLive)
@@ -100,9 +131,19 @@ namespace cAlgo.Robots
                 return;
 
             ScanResult scan = Scan(index);
-            if (scan == null || scan.Direction == 0 || scan.VoteShare < MinVote)
+            if (scan == null)
             {
-                Print("NO TRADE: no validated directional consensus.");
+                Print("SCAN INCOMPLETE: insufficient completed candle history.");
+                return;
+            }
+
+            Print("SCAN SUMMARY: candles={0} | validated candidates={1} | BUY weight={2:F4} | SELL weight={3:F4} | selected={4}",
+                scan.CandlesScanned, scan.ValidatedCandidates, scan.BuyWeight, scan.SellWeight,
+                scan.Direction > 0 ? "BUY" : scan.Direction < 0 ? "SELL" : "NONE");
+
+            if (scan.Direction == 0 || scan.VoteShare < MinVote)
+            {
+                Print("NO TRADE: no validated directional consensus reached the {0:P0} vote threshold.", MinVote);
                 return;
             }
 
@@ -119,9 +160,10 @@ namespace cAlgo.Robots
             if (!EnableTrading)
                 return;
 
-            if (Positions.FindAll(BotLabel, SymbolName).Length >= 1)
+            int openPositions = Positions.FindAll(BotLabel, SymbolName).Length;
+            if (openPositions >= MaxOpenPositions)
             {
-                Print("RISK BLOCK: a Goldfinch position is already open.");
+                Print("RISK BLOCK: open positions {0} reached maximum {1}.", openPositions, MaxOpenPositions);
                 return;
             }
 
@@ -146,14 +188,22 @@ namespace cAlgo.Robots
                 return;
 
             TradeType type = scan.Direction > 0 ? TradeType.Buy : TradeType.Sell;
-            TradeResult result = ExecuteMarketOrder(type, SymbolName, volume, BotLabel,
-                stopPips, takePips, "Goldfinch rolling CFD signal");
+            int ordersToPlace = Math.Min(OrdersPerSignal, MaxOpenPositions - openPositions);
+            Print("ORDER BATCH: direction={0} | requested={1} | volume/order={2} units | SL={3:F1} pips | TP={4:F1} pips.",
+                type, ordersToPlace, volume, stopPips, takePips);
 
-            if (result == null || !result.IsSuccessful)
-                Print("ORDER FAILED: {0}", result == null ? "no trade result" : result.Error.ToString());
-            else
-                Print("ORDER OPENED: {0} {1} units | SL {2:F1} pips | TP {3:F1} pips",
-                    type, volume, stopPips, takePips);
+            for (int orderIndex = 1; orderIndex <= ordersToPlace; orderIndex++)
+            {
+                TradeResult result = ExecuteMarketOrder(type, SymbolName, volume, BotLabel,
+                    stopPips, takePips, "Goldfinch 500-candle signal");
+
+                if (result == null || !result.IsSuccessful)
+                    Print("ORDER {0}/{1} FAILED: {2}", orderIndex, ordersToPlace,
+                        result == null ? "no trade result" : result.Error.ToString());
+                else
+                    Print("ORDER {0}/{1} OPENED: position={2} | {3} {4} units | SL={5:F1} pips | TP={6:F1} pips.",
+                        orderIndex, ordersToPlace, result.Position.Id, type, volume, stopPips, takePips);
+            }
         }
 
         private void OnPositionClosed(PositionClosedEventArgs args)
@@ -207,11 +257,15 @@ namespace cAlgo.Robots
             public int Direction;
             public double VoteShare;
             public double Score;
+            public int CandlesScanned;
+            public int ValidatedCandidates;
+            public double BuyWeight;
+            public double SellWeight;
         }
 
         private ScanResult Scan(int current)
         {
-            int first = Math.Max(110, current - HistoryWindow);
+            int first = Math.Max(110, current - HistoryWindow + 1);
             int usable = current - first - Horizon - 2;
             if (usable < 80)
                 return null;
@@ -220,20 +274,21 @@ namespace cAlgo.Robots
             int validationEnd = first + (int)(usable * 0.80);
             double buyWeight = 0, sellWeight = 0;
             Candidate bestBuy = null, bestSell = null;
+            int validatedCandidates = 0;
 
             for (int fast = 3; fast <= 8; fast++)
             for (int slow = 15; slow <= 40; slow += 5)
             for (int momentum = 2; momentum <= 5; momentum++)
             for (int reverse = 0; reverse <= 1; reverse++)
             {
-                int nowDirection = SignalAt(current, fast, slow, momentum, reverse == 1);
+                bool isReverse = reverse == 1;
+                int nowDirection = SignalAt(current, fast, slow, momentum, isReverse);
                 if (nowDirection == 0)
                     continue;
 
-                Metrics fit = Evaluate(first, fitEnd - Horizon, fast, slow, momentum, reverse == 1);
-                Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, reverse == 1);
-                Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1,
-                    fast, slow, momentum, reverse == 1);
+                Metrics fit = Evaluate(first, fitEnd - Horizon, fast, slow, momentum, isReverse);
+                Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, isReverse);
+                Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1, fast, slow, momentum, isReverse);
 
                 if (fit.Count < 8 || validation.Count < 4 || blind.Count < 3)
                     continue;
@@ -246,9 +301,15 @@ namespace cAlgo.Robots
                 if (score <= 0)
                     continue;
 
+                validatedCandidates++;
+                Print("CANDIDATE PASS: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
+                    nowDirection > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
+                    fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
+                    blind.Expectancy, blind.WinRate, score);
+
                 Candidate candidate = new Candidate
                 {
-                    Fast = fast, Slow = slow, Momentum = momentum, Reverse = reverse == 1,
+                    Fast = fast, Slow = slow, Momentum = momentum, Reverse = isReverse,
                     Direction = nowDirection, Score = score
                 };
 
@@ -265,16 +326,35 @@ namespace cAlgo.Robots
             }
 
             double total = buyWeight + sellWeight;
+            ScanResult result = new ScanResult
+            {
+                CandlesScanned = current - first + 1,
+                ValidatedCandidates = validatedCandidates,
+                BuyWeight = buyWeight,
+                SellWeight = sellWeight
+            };
+
             if (total <= 0)
-                return null;
+                return result;
 
             double buyShare = buyWeight / total;
             double sellShare = sellWeight / total;
+            Candidate selected = null;
             if (buyShare >= MinVote && bestBuy != null)
-                return new ScanResult { Direction = 1, VoteShare = buyShare, Score = bestBuy.Score };
-            if (sellShare >= MinVote && bestSell != null)
-                return new ScanResult { Direction = -1, VoteShare = sellShare, Score = bestSell.Score };
-            return null;
+                selected = bestBuy;
+            else if (sellShare >= MinVote && bestSell != null)
+                selected = bestSell;
+
+            if (selected == null)
+                return result;
+
+            result.Direction = selected.Direction;
+            result.VoteShare = selected.Direction > 0 ? buyShare : sellShare;
+            result.Score = selected.Score;
+            Print("BEST SIGNAL: {0} | fast={1} slow={2} momentum={3} reverse={4} | vote={5:P0} | score={6:F3}R.",
+                selected.Direction > 0 ? "BUY" : "SELL", selected.Fast, selected.Slow,
+                selected.Momentum, selected.Reverse, result.VoteShare, result.Score);
+            return result;
         }
 
         private Metrics Evaluate(int from, int to, int fast, int slow, int momentum, bool reverse)
