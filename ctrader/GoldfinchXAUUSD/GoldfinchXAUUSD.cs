@@ -24,6 +24,9 @@ namespace cAlgo.Robots
         [Parameter("Orders per signal", DefaultValue = 3, MinValue = 1, MaxValue = 5)]
         public int OrdersPerSignal { get; set; }
 
+        [Parameter("Maximum combinations per scan", DefaultValue = 30000, MinValue = 1000, MaxValue = 100000)]
+        public int MaxCombinationsPerScan { get; set; }
+
         [Parameter("Maximum open positions", DefaultValue = 3, MinValue = 1, MaxValue = 10)]
         public int MaxOpenPositions { get; set; }
 
@@ -56,8 +59,8 @@ namespace cAlgo.Robots
             Positions.Closed += OnPositionClosed;
 
             Print("GOLDFINCH initialized | symbol={0} | DEMO ONLY | enabled={1}", SymbolName, EnableTrading);
-            Print("Strategy: scans up to {0} recent {1} candles; rolling parameter selection, validation + blind holdout, H1 trend filter.",
-                HistoryWindow, TimeFrame);
+            Print("Strategy: scans up to {0} recent {1} candles; broad optimizer up to {2} parameter combinations, with fit/validation/blind holdout and H1 trend filter.",
+                HistoryWindow, TimeFrame, MaxCombinationsPerScan);
             Print("Execution: {0} orders per signal, max {1} open positions; close each position when net profit > 0.00.",
                 OrdersPerSignal, MaxOpenPositions);
             Print("Risk: SL={0} ATR, fallback TP={1} ATR, halt after {2} consecutive losses or 4% session drawdown.",
@@ -275,31 +278,43 @@ namespace cAlgo.Robots
             double buyWeight = 0, sellWeight = 0;
             Candidate bestBuy = null, bestSell = null;
             int validatedCandidates = 0;
+            int testedCombinations = 0;
+            int rejectedNoSignal = 0;
+            int rejectedInsufficient = 0;
+            int rejectedPerformance = 0;
+            DateTime lastProgressLog = DateTime.UtcNow;
 
-            for (int fast = 3; fast <= 8; fast++)
-            for (int slow = 15; slow <= 40; slow += 5)
-            for (int momentum = 2; momentum <= 5; momentum++)
-            for (int reverse = 0; reverse <= 1; reverse++)
+            // 19 fast periods x 40 slow periods x 20 momentum periods x 2 directions = 30,400 candidates.
+            // The user-configurable cap bounds CPU use on cTrader Cloud.
+            for (int fast = 2; fast <= 20 && testedCombinations < MaxCombinationsPerScan; fast++)
+            for (int slow = 22; slow <= 100 && testedCombinations < MaxCombinationsPerScan; slow += 2)
+            for (int momentum = 1; momentum <= 20 && testedCombinations < MaxCombinationsPerScan; momentum++)
+            for (int reverse = 0; reverse <= 1 && testedCombinations < MaxCombinationsPerScan; reverse++)
             {
+                testedCombinations++;
                 bool isReverse = reverse == 1;
                 int nowDirection = SignalAt(current, fast, slow, momentum, isReverse);
                 if (nowDirection == 0)
-                    continue;
+                    rejectedNoSignal++;
+                else
+                {
 
                 Metrics fit = Evaluate(first, fitEnd - Horizon, fast, slow, momentum, isReverse);
                 Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, isReverse);
                 Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1, fast, slow, momentum, isReverse);
 
                 if (fit.Count < 8 || validation.Count < 4 || blind.Count < 3)
-                    continue;
-                if (fit.Expectancy <= 0 || validation.Expectancy <= 0 || blind.Expectancy <= 0)
-                    continue;
-                if (fit.WinRate < 0.48 || validation.WinRate < 0.48 || blind.WinRate < 0.48)
-                    continue;
-
-                double score = Math.Min(fit.Expectancy, Math.Min(validation.Expectancy, blind.Expectancy));
-                if (score <= 0)
-                    continue;
+                    rejectedInsufficient++;
+                else if (fit.Expectancy <= 0 || validation.Expectancy <= 0 || blind.Expectancy <= 0 ||
+                         fit.WinRate < 0.48 || validation.WinRate < 0.48 || blind.WinRate < 0.48)
+                    rejectedPerformance++;
+                else
+                {
+                    double score = Math.Min(fit.Expectancy, Math.Min(validation.Expectancy, blind.Expectancy));
+                    if (score <= 0)
+                        rejectedPerformance++;
+                    else
+                    {
 
                 validatedCandidates++;
                 Print("CANDIDATE PASS: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
@@ -313,17 +328,32 @@ namespace cAlgo.Robots
                     Direction = nowDirection, Score = score
                 };
 
-                if (nowDirection > 0)
-                {
-                    buyWeight += score;
-                    if (bestBuy == null || score > bestBuy.Score) bestBuy = candidate;
+                    if (nowDirection > 0)
+                    {
+                        buyWeight += score;
+                        if (bestBuy == null || score > bestBuy.Score) bestBuy = candidate;
+                    }
+                    else
+                    {
+                        sellWeight += score;
+                        if (bestSell == null || score > bestSell.Score) bestSell = candidate;
+                    }
                 }
-                else
+                }
+
+                if ((DateTime.UtcNow - lastProgressLog).TotalSeconds >= 1.0)
                 {
-                    sellWeight += score;
-                    if (bestSell == null || score > bestSell.Score) bestSell = candidate;
+                    Print("OPTIMIZER PROGRESS: tested={0}/{1} | accepted={2} | rejected={3} (no signal={4}, insufficient samples={5}, weak/out-of-sample={6}) | BUY weight={7:F3} | SELL weight={8:F3}.",
+                        testedCombinations, MaxCombinationsPerScan, validatedCandidates,
+                        testedCombinations - validatedCandidates, rejectedNoSignal, rejectedInsufficient,
+                        rejectedPerformance, buyWeight, sellWeight);
+                    lastProgressLog = DateTime.UtcNow;
                 }
             }
+
+            Print("OPTIMIZER COMPLETE: tested={0} | accepted={1} | rejected={2} (no signal={3}, insufficient samples={4}, weak/out-of-sample={5}).",
+                testedCombinations, validatedCandidates, testedCombinations - validatedCandidates,
+                rejectedNoSignal, rejectedInsufficient, rejectedPerformance);
 
             double total = buyWeight + sellWeight;
             ScanResult result = new ScanResult
