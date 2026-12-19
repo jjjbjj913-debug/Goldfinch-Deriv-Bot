@@ -85,12 +85,13 @@ function connectScan(market,stake){
     ];
     const types=["CALL","PUT",...digitItems];
     got.labels={};
-    types.forEach((item,i)=>{
-      const [type,barrier]=item.split(":"),req=81100+i;ids.push(req);got.labels[req]=item;
-      ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:type,...(barrier===undefined?{}:{barrier}),
-        currency:"USD",duration:market==="frxXAUUSD"?5:1,duration_unit:market==="frxXAUUSD"?"m":"t",underlying_symbol:market,req_id:req}));
-    });
+    types.forEach((item,i)=>{const req=81100+i;ids.push(req);got.labels[req]=item;});
     got.expected=ids.length;
+    types.forEach((item,i)=>{
+      const [type,barrier]=item.split(":"),req=ids[i];
+      setTimeout(()=>{if(!done&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:type,...(barrier===undefined?{}:{barrier}),
+        currency:"USD",duration:market==="frxXAUUSD"?5:1,duration_unit:market==="frxXAUUSD"?"m":"t",underlying_symbol:market,req_id:req}));},i*120);
+    });
   };
   const timer=setTimeout(()=>{if(got.quotesStarted&&got.ticks){got.quoteTimeout=true;complete();}else finish(Error("CONTRACT_SCAN_TIMEOUT"));},12000);
   ws.addEventListener("open",()=>{
@@ -116,7 +117,7 @@ function connectScan(market,stake){
     }
     if(id===tickId){
       got.ticks=market==="frxXAUUSD"?(m.candles||[]).map(x=>Number(x.close)):m.history?.prices||[];
-      if(got.ticks.length<(market==="frxXAUUSD"?450:900))return finish(Error("INSUFFICIENT_TICK_HISTORY"));
+      if(got.ticks.length<(market==="frxXAUUSD"?200:900))return finish(Error("INSUFFICIENT_TICK_HISTORY:"+got.ticks.length+":"+Object.keys(m).join(",")));
       got.pipSize=got.pipSize||Number(m.pip_size)||null;startQuotes();return;
     }
     if(ids.includes(id)){
