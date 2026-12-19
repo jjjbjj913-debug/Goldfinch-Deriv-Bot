@@ -18,13 +18,22 @@ function evaluate(outcomes, be) {
     break_even_pct:+(be*100).toFixed(2),windows,ok:n>=200&&lb>be+MARGIN&&windows.every(x=>x.passed)};
 }
 function finalDigit(price,pip){
-  const value=Number(price),unit=Number(pip);
-  if(!Number.isFinite(value)||!Number.isFinite(unit)||unit<=0)return null;
-  const units=Math.round(value/unit);
-  return Number.isSafeInteger(units)?Math.abs(units)%10:null;
+  const value=Number(price),precision=Number(pip);
+  if(!Number.isFinite(value)||!Number.isFinite(precision)||precision<0)return null;
+  // Deriv pip_size is the number of decimal places, not a price increment.
+  const decimals=Number.isInteger(precision)&&precision<=10?precision:
+    precision>0&&precision<1?Math.round(-Math.log10(precision)):NaN;
+  if(!Number.isInteger(decimals)||decimals<0||decimals>10)return null;
+  const fixed=value.toFixed(decimals);
+  const digits=fixed.replace(/\\D/g,"");
+  return digits.length?Number(digits.at(-1)):null;
 }
 function scanDigits(ticks,quotes,pip){
-  const digits=ticks.map(x=>finalDigit(x,pip)),rows=[];
+  const digits=ticks.map(x=>finalDigit(x,pip)),valid=digits.filter(x=>x!==null),counts=Array(10).fill(0);
+  for(const d of valid)counts[d]++;
+  // Fail closed on a bad precision field or malformed/degenerate digit history.
+  if(valid.length<900||counts.filter(x=>x>0).length<9||Math.max(...counts)/valid.length>0.25)return [];
+  const rows=[];
   for(const type of ["DIGITOVER","DIGITUNDER","DIGITDIFF"])for(let barrier=0;barrier<=9;barrier++){
     const q=quotes[type+":"+barrier];if(!q)continue;
     const be=q.ask/q.payout;if(!(be>0&&be<1))continue;
@@ -92,7 +101,7 @@ function connectScan(market,stake){
     }
     if(id===symbolsId){
       const found=(m.active_symbols||[]).find(x=>x.symbol===market);
-      got.pipSize=Number(found?.pip_size)||Number(m.pip_size)||null;got.symbolsReceived=true;startQuotes();return;
+      got.pipSize=Number(found?.pip_size??found?.pip)||Number(m.pip_size)||null;got.symbolsReceived=true;startQuotes();return;
     }
     if(id===tickId){
       got.ticks=m.history?.prices||[];
