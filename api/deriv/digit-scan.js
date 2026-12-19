@@ -110,7 +110,7 @@ function scan(stake) {
           even_pct:n?Number((even/n*100).toFixed(2)):null,
           odd_pct:n?Number((odd/n*100).toFixed(2)):null,
           deviation_z:Number(z.toFixed(2)), signal_side:side, signal_strength:strength,
-          best_quote:best, digits:undefined};
+          best_quote:best, walk_forward:validation, digits:undefined};
       }).sort((a,b)=>b.signal_strength-a.signal_strength || a.symbol.localeCompare(b.symbol));
       resolve({
         ok:reason==="SCAN_COMPLETE" && markets.length>0,
