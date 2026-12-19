@@ -24,7 +24,7 @@ namespace cAlgo.Robots
         [Parameter("Orders per signal", DefaultValue = 3, MinValue = 1, MaxValue = 5)]
         public int OrdersPerSignal { get; set; }
 
-        [Parameter("Maximum combinations per scan", DefaultValue = 30000, MinValue = 1000, MaxValue = 100000)]
+        [Parameter("Maximum combinations per scan", DefaultValue = 30400, MinValue = 1000, MaxValue = 30400)]
         public int MaxCombinationsPerScan { get; set; }
 
         [Parameter("Maximum open positions", DefaultValue = 3, MinValue = 1, MaxValue = 10)]
