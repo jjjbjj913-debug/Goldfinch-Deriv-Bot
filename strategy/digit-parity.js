@@ -1,61 +1,64 @@
-// Digit Even/Odd signal filter. Research/signal only; never places orders.
-// A side is eligible only when its Wilson lower confidence bound exceeds
-// that side's quoted break-even win rate. This is deliberately conservative.
+// Walk-forward validation for one-tick Digit Even/Odd contracts.
+// Every historical prediction uses only digits observed before that prediction.
 function wilsonLower(successes, samples, z = 1.96) {
-  if (!Number.isInteger(successes) || !Number.isInteger(samples) ||
-      samples <= 0 || successes < 0 || successes > samples) return null;
-  const p = successes / samples;
-  const z2 = z * z;
-  const denominator = 1 + z2 / samples;
-  const center = p + z2 / (2 * samples);
-  const spread = z * Math.sqrt((p * (1 - p) + z2 / (4 * samples)) / samples);
-  return (center - spread) / denominator;
+  if (!Number.isInteger(successes) || !Number.isInteger(samples) || samples <= 0 ||
+      successes < 0 || successes > samples) return null;
+  const p = successes / samples, z2 = z * z;
+  return (p + z2 / (2 * samples) - z * Math.sqrt((p * (1 - p) + z2 / (4 * samples)) / samples)) /
+    (1 + z2 / samples);
 }
 
 export function evaluateDigitParity({
-  digits,
-  evenBreakEven,
-  oddBreakEven,
-  window = 500,
-  minSamples = 200,
-  confidenceZ = 1.96
+  digits, evenBreakEven, oddBreakEven, lookback = 100,
+  holdout = 200, minPredictions = 50, safetyMargin = 0.02, confidenceZ = 1.96
 }) {
-  if (!Array.isArray(digits) || !Number.isInteger(window) || window < 1 ||
-      !Number.isInteger(minSamples) || minSamples < 1 ||
+  if (!Array.isArray(digits) || digits.some(d => !Number.isInteger(d) || d < 0 || d > 9) ||
       !Number.isFinite(evenBreakEven) || evenBreakEven <= 0 || evenBreakEven >= 1 ||
       !Number.isFinite(oddBreakEven) || oddBreakEven <= 0 || oddBreakEven >= 1 ||
+      !Number.isInteger(lookback) || lookback < 20 ||
+      !Number.isInteger(holdout) || holdout < 50 ||
+      !Number.isInteger(minPredictions) || minPredictions < 10 ||
+      !Number.isFinite(safetyMargin) || safetyMargin < 0 ||
       !Number.isFinite(confidenceZ) || confidenceZ <= 0) {
     return { ok: false, reason: "INVALID_INPUT" };
   }
-  const sample = digits.slice(-window);
-  if (sample.length < minSamples ||
-      sample.some(d => !Number.isInteger(d) || d < 0 || d > 9)) {
-    return { ok: false, reason: "INSUFFICIENT_OR_INVALID_DIGIT_HISTORY", samples: sample.length };
+  if (digits.length < lookback + holdout) {
+    return { ok: false, reason: "INSUFFICIENT_WALK_FORWARD_HISTORY",
+      required: lookback + holdout, received: digits.length };
   }
-  const evenCount = sample.reduce((n, d) => n + (d % 2 === 0 ? 1 : 0), 0);
-  const oddCount = sample.length - evenCount;
-  const evenRate = evenCount / sample.length;
-  const oddRate = oddCount / sample.length;
-  const evenLower = wilsonLower(evenCount, sample.length, confidenceZ);
-  const oddLower = wilsonLower(oddCount, sample.length, confidenceZ);
-  const eligible = [];
-  if (evenLower > evenBreakEven) eligible.push({
-    side: "EVEN", estimate: evenRate, lowerBound: evenLower, breakEven: evenBreakEven
-  });
-  if (oddLower > oddBreakEven) eligible.push({
-    side: "ODD", estimate: oddRate, lowerBound: oddLower, breakEven: oddBreakEven
-  });
-  eligible.sort((a, b) => (b.lowerBound - b.breakEven) - (a.lowerBound - a.breakEven));
-  if (!eligible.length) {
-    return {
-      ok: false, reason: "NO_STATISTICAL_EDGE_OVER_BREAK_EVEN",
-      samples: sample.length, evenRate, oddRate, evenLower, oddLower,
-      evenBreakEven, oddBreakEven
+  const start = digits.length - holdout;
+  const stats = {
+    EVEN: { predictions: 0, wins: 0 },
+    ODD: { predictions: 0, wins: 0 }
+  };
+  for (let i = start; i < digits.length; i++) {
+    let even = 0;
+    for (let j = i - lookback; j < i; j++) if (digits[j] % 2 === 0) even++;
+    const side = even * 2 === lookback ? null : even * 2 > lookback ? "EVEN" : "ODD";
+    if (!side) continue;
+    stats[side].predictions++;
+    if ((digits[i] % 2 === 0) === (side === "EVEN")) stats[side].wins++;
+  }
+  const current = digits.slice(-lookback);
+  const evenCurrent = current.filter(d => d % 2 === 0).length;
+  const currentSide = evenCurrent * 2 === lookback ? null :
+    evenCurrent * 2 > lookback ? "EVEN" : "ODD";
+  const breakEven = { EVEN: evenBreakEven, ODD: oddBreakEven };
+  const evaluated = {};
+  for (const side of ["EVEN", "ODD"]) {
+    const x = stats[side], rate = x.predictions ? x.wins / x.predictions : null;
+    const lower = x.predictions ? wilsonLower(x.wins, x.predictions, confidenceZ) : null;
+    evaluated[side] = {
+      predictions: x.predictions, wins: x.wins,
+      hitRate: rate, lowerBound: lower, breakEven: breakEven[side],
+      requiredLowerBound: breakEven[side] + safetyMargin,
+      eligible: x.predictions >= minPredictions && lower > breakEven[side] + safetyMargin
     };
   }
+  const chosen = currentSide && evaluated[currentSide].eligible ? currentSide : null;
   return {
-    ok: true, side: eligible[0].side, samples: sample.length,
-    evenRate, oddRate, evenLower, oddLower,
-    breakEven: eligible[0].breakEven, edgeLowerBound: eligible[0].lowerBound - eligible[0].breakEven
+    ok: Boolean(chosen), reason: chosen ? "WALK_FORWARD_EDGE_VALIDATED" : "NO_VALIDATED_WALK_FORWARD_EDGE",
+    side: chosen, currentSide, lookback, holdout, confidence: "95% Wilson lower bound",
+    safetyMargin, even: evaluated.EVEN, odd: evaluated.ODD
   };
 }
