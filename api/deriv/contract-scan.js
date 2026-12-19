@@ -47,17 +47,17 @@ function scanRiseFall(ticks, quotes) {
 }
 function connectScan(market, stake) {
  return new Promise((resolve,reject)=>{
-  const ws=new WebSocket(WS_URL), got={}, quotes={}, tickId=81001, ids=[];
+  const ws=new WebSocket(WS_URL), got={}, quotes={}, tickId=81001, symbolsId=81000, ids=[];
   let done=false, opened=false;
   const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);try{ws.close(1000,"scan complete");}catch{}err?reject(err):resolve(value);};
   const timer=setTimeout(()=>finish(Error("CONTRACT_SCAN_TIMEOUT")),18000);
   ws.addEventListener("open",()=>{
    opened=true;
-   ws.send(JSON.stringify({ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
+   ws.send(JSON.stringify({active_symbols:"brief",req_id:symbolsId}));\n   ws.send(JSON.stringify({ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
   });
   ws.addEventListener("message",e=>{
    let m;try{m=JSON.parse(e.data);}catch{return;}
-   if(m.error && Number(m.req_id)!==tickId){got.quoteErrors=got.quoteErrors||{};got.quoteErrors[String(m.req_id)]={code:String(m.error.code||"API_ERROR"),message:String(m.error.message||"")};got.received=(got.received||0)+1;if(got.expected&&got.received===got.expected){const digitRows=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes);const riseRows=scanRiseFall(got.ticks,quotes);const choices=[...digitRows,...riseRows].sort((a,b)=>b.score-a.score);finish(null,{ok:true,market,tick_count:got.ticks.length,selected:choices[0]||null,candidates:choices.slice(0,12),quote_errors:got.quoteErrors,quote_errors:got.quoteErrors||{},reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});}return;}
+   if(m.error && Number(m.req_id)!==tickId && Number(m.req_id)!==symbolsId){got.quoteErrors=got.quoteErrors||{};got.quoteErrors[String(m.req_id)]={code:String(m.error.code||"API_ERROR"),message:String(m.error.message||"")};got.received=(got.received||0)+1;if(got.expected&&got.received===got.expected){const digitRows=market==="frxXAUUSD"?[]:scanDigits(got.ticks,quotes,got.pipSize);const riseRows=scanRiseFall(got.ticks,quotes);const choices=[...digitRows,...riseRows].sort((a,b)=>b.score-a.score);finish(null,{ok:true,market,tick_count:got.ticks.length,selected:choices[0]||null,candidates:choices.slice(0,12),quote_errors:got.quoteErrors,quote_errors:got.quoteErrors||{},reason:choices.length?"VALIDATED_CONTRACT_FOUND":"NO_CONTRACT_PASSED_VALIDATION"});}return;}
    if(Number(m.req_id)===tickId){
     const ticks=m.history?.prices||[];
     if(ticks.length<900)return finish(Error("INSUFFICIENT_TICK_HISTORY"));
@@ -67,7 +67,7 @@ function connectScan(market, stake) {
       const req=81100+i;ids.push(req);
       ws.send(JSON.stringify({proposal:1,amount:stake,basis:"stake",contract_type:type,...(barrier===undefined?{}:{barrier}),currency:"USD",duration:1,duration_unit:"t",underlying_symbol:market,req_id:req}));
     });
-    got.ticks=ticks;got.expected=ids.length;
+    got.expected=ids.length;
    } else if(ids.includes(Number(m.req_id))){
     const type=ids.indexOf(Number(m.req_id));
     const index=type;
