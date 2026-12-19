@@ -21,13 +21,13 @@ namespace cAlgo.Robots
         [Parameter("Volume (lots)", DefaultValue = 0.01, MinValue = 0.01, Step = 0.01)]
         public double VolumeLots { get; set; }
 
-        [Parameter("Orders per signal", DefaultValue = 3, MinValue = 1, MaxValue = 5)]
+        [Parameter("Orders per signal", DefaultValue = 1, MinValue = 1, MaxValue = 5)]
         public int OrdersPerSignal { get; set; }
 
         [Parameter("Maximum combinations per scan", DefaultValue = 30400, MinValue = 1000, MaxValue = 30400)]
         public int MaxCombinationsPerScan { get; set; }
 
-        [Parameter("Maximum open positions", DefaultValue = 3, MinValue = 1, MaxValue = 10)]
+        [Parameter("Maximum open positions", DefaultValue = 1, MinValue = 1, MaxValue = 10)]
         public int MaxOpenPositions { get; set; }
 
         [Parameter("Take profit (ATR)", DefaultValue = 1.0, MinValue = 0.5, MaxValue = 2.0, Step = 0.1)]
@@ -36,10 +36,15 @@ namespace cAlgo.Robots
         [Parameter("Maximum consecutive losses", DefaultValue = 3, MinValue = 1, MaxValue = 3)]
         public int MaxConsecutiveLosses { get; set; }
 
-        [Parameter("Cooldown after trade (minutes)", DefaultValue = 0, MinValue = 0, MaxValue = 240)]
+        [Parameter("Cooldown after trade (minutes)", DefaultValue = 15, MinValue = 0, MaxValue = 240)]
         public int CooldownMinutes { get; set; }
 
         private Bars _hourBars;
+        private Bars _fiveMinuteBars;
+        private int _buyLosses;
+        private int _sellLosses;
+        private int _buyWins;
+        private int _sellWins;
         private double _sessionStartEquity;
         private int _consecutiveLosses;
         private DateTime _lastTradeClose = DateTime.MinValue;
@@ -71,6 +76,7 @@ namespace cAlgo.Robots
 
             _sessionStartEquity = Account.Equity;
             _hourBars = MarketData.GetBars(TimeFrame.Hour);
+            _fiveMinuteBars = MarketData.GetBars(TimeFrame.Minute5);
             Positions.Closed += OnPositionClosed;
             Timer.Start(TimeSpan.FromSeconds(5));
 
@@ -79,9 +85,9 @@ namespace cAlgo.Robots
             Print("          GOLDFINCH INITIALIZED");
             Print("SYMBOL: {0}  |  DEMO ONLY  |  ENABLED: {1}", SymbolName, EnableTrading);
             Print("=======================================");
-            Print("Strategy: scans up to {0} recent {1} candles; broad optimizer up to {2} parameter combinations, with fit/validation/blind holdout and H1 trend filter.",
+            Print("Strategy: scans up to {0} recent {1} candles; optimizer uses fit/validation/blind holdout, H1 and completed M5 trend filters, plus M1 momentum confirmation.",
                 HistoryWindow, TimeFrame, MaxCombinationsPerScan);
-            Print("Execution: {0} orders per signal, max {1} open positions; close each position when net profit > 0.00.",
+            Print("Execution: {0} order(s) per signal, max {1} open position(s); 15-minute default cooldown after a trade.",
                 OrdersPerSignal, MaxOpenPositions);
             Print("Risk: SL={0} ATR, fallback TP={1} ATR, halt after {2} consecutive losses or 4% session drawdown.",
                 StopAtr, TargetAtr, MaxConsecutiveLosses);
@@ -149,7 +155,7 @@ namespace cAlgo.Robots
 
         protected override void OnBarClosed()
         {
-            if (_halted || Bars.Count < 550 || _hourBars == null || _hourBars.Count < 55)
+            if (_halted || Bars.Count < 550 || _hourBars == null || _hourBars.Count < 55 || _fiveMinuteBars == null || _fiveMinuteBars.Count < 55)
                 return;
 
             if (Account.IsLive)
@@ -183,9 +189,13 @@ namespace cAlgo.Robots
                 return;
             }
 
-            double h1Mean = MeanClose(_hourBars, _hourBars.Count - 1, 50);
+            double h1Mean = MeanClose(_hourBars, _hourBars.Count - 2, 50);
             double lastClose = Bars.ClosePrices[index];
-            if (h1Mean <= 0)
+            int m5Index = _fiveMinuteBars.Count - 2; // use the last completed M5 candle
+            double m5Close = _fiveMinuteBars.ClosePrices[m5Index];
+            double m5Fast = MeanClose(_fiveMinuteBars, m5Index, 20);
+            double m5Slow = MeanClose(_fiveMinuteBars, m5Index, 50);
+            if (h1Mean <= 0 || m5Fast <= 0 || m5Slow <= 0)
                 return;
 
             ScanResult scan = Scan(index);
@@ -209,6 +219,22 @@ namespace cAlgo.Robots
                 (scan.Direction < 0 && lastClose > h1Mean))
             {
                 Print("FILTER: H1 trend disagrees with signal.");
+                return;
+            }
+
+            bool m5Bullish = m5Close > m5Slow && m5Fast > m5Slow;
+            bool m5Bearish = m5Close < m5Slow && m5Fast < m5Slow;
+            if ((scan.Direction > 0 && !m5Bullish) || (scan.Direction < 0 && !m5Bearish))
+            {
+                Print("FILTER: completed M5 trend (20/50 average and close) disagrees with signal.");
+                return;
+            }
+
+            double m1Momentum = lastClose - Bars.ClosePrices[index - 5];
+            if ((scan.Direction > 0 && m1Momentum < 0.15 * atr) ||
+                (scan.Direction < 0 && m1Momentum > -0.15 * atr))
+            {
+                Print("FILTER: M1 momentum is too weak or points against the signal.");
                 return;
             }
 
@@ -280,9 +306,15 @@ namespace cAlgo.Robots
             _sessionRealizedNet += p.NetProfit;
             string resultLabel = p.NetProfit > 0 ? "PROFIT" : p.NetProfit < 0 ? "LOSS" : "BREAKEVEN";
             if (p.NetProfit > 0)
+            {
                 _sessionWins++;
+                if (p.TradeType == TradeType.Buy) _buyWins++; else _sellWins++;
+            }
             else if (p.NetProfit < 0)
+            {
                 _sessionLosses++;
+                if (p.TradeType == TradeType.Buy) _buyLosses++; else _sellLosses++;
+            }
 
             Print("");
             Print("========== TRADE CLOSED: {0} ==========", resultLabel);
@@ -302,10 +334,15 @@ namespace cAlgo.Robots
                 _sessionTradesClosed, _sessionWins, _sessionLosses);
             Print("NET P/L    : {0:F2} | consecutive losses: {1}",
                 _sessionRealizedNet, _consecutiveLosses);
+            Print("BUY STATS  : {0} wins | {1} losses", _buyWins, _buyLosses);
+            Print("SELL STATS : {0} wins | {1} losses", _sellWins, _sellLosses);
             Print("=======================================");
 
             if (p.NetProfit < 0)
+            {
                 _consecutiveLosses++;
+                Print("LOSS COOLDOWN: next entry blocked for {0} minute(s), subject to the configured cooldown.", CooldownMinutes);
+            }
             else if (p.NetProfit > 0)
             {
                 _consecutiveLosses = 0;
@@ -406,12 +443,12 @@ namespace cAlgo.Robots
                     Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, isReverse);
                     Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1, fast, slow, momentum, isReverse);
 
-                    if (fit.Count < 8 || validation.Count < 4 || blind.Count < 3)
+                    if (fit.Count < 12 || validation.Count < 6 || blind.Count < 5)
                     {
                         rejectedInsufficient++;
                     }
-                    else if (fit.Expectancy <= 0 || validation.Expectancy <= 0 || blind.Expectancy <= 0 ||
-                             fit.WinRate < 0.48 || validation.WinRate < 0.48 || blind.WinRate < 0.48)
+                    else if (fit.Expectancy <= 0.03 || validation.Expectancy <= 0.03 || blind.Expectancy <= 0.03 ||
+                             fit.WinRate < 0.55 || validation.WinRate < 0.55 || blind.WinRate < 0.55)
                     {
                         rejectedPerformance++;
                     }
