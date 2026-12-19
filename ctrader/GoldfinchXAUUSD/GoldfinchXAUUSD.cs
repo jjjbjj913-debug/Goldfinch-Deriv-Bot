@@ -74,7 +74,11 @@ namespace cAlgo.Robots
             Positions.Closed += OnPositionClosed;
             Timer.Start(TimeSpan.FromSeconds(5));
 
-            Print("GOLDFINCH initialized | symbol={0} | DEMO ONLY | enabled={1}", SymbolName, EnableTrading);
+            Print("");
+            Print("=======================================");
+            Print("          GOLDFINCH INITIALIZED");
+            Print("SYMBOL: {0}  |  DEMO ONLY  |  ENABLED: {1}", SymbolName, EnableTrading);
+            Print("=======================================");
             Print("Strategy: scans up to {0} recent {1} candles; broad optimizer up to {2} parameter combinations, with fit/validation/blind holdout and H1 trend filter.",
                 HistoryWindow, TimeFrame, MaxCombinationsPerScan);
             Print("Execution: {0} orders per signal, max {1} open positions; close each position when net profit > 0.00.",
@@ -126,14 +130,21 @@ namespace cAlgo.Robots
             foreach (Position position in open)
                 floatingNet += position.NetProfit;
 
-            Print("GOLDFINCH HEARTBEAT | time={0:HH:mm:ss} UTC | symbol={1} | candles scanned={2}/{3} | combinations={4}/{5} | accepted={6} | rejected={7} [no signal={8}, insufficient={9}, weak/out-of-sample={10}] | latest signal={11} | scan={12} | last scan={13} UTC | balance={14:F2} | equity={15:F2} | open positions={16} | floating net={17:F2} | trading={18} | state={19}",
-                Server.Time, SymbolName, _lastCandlesScanned, HistoryWindow,
-                _lastCombinationsTested, MaxCombinationsPerScan, _lastCandidatesAccepted,
-                _lastCandidatesRejected, _lastRejectedNoSignal, _lastRejectedInsufficient,
-                _lastRejectedPerformance, _lastSignal, _scanInProgress ? "IN PROGRESS" : "IDLE",
-                _lastScanCompleted == DateTime.MinValue ? "not yet" : _lastScanCompleted.ToString("HH:mm:ss"),
-                Account.Balance, Account.Equity, open.Length, floatingNet, EnableTrading,
-                _halted ? "HALTED" : "RUNNING");
+            Print("");
+            Print("========== GOLDFINCH STATUS ==========");
+            Print("TIME       : {0:HH:mm:ss} UTC     SYMBOL: {1}", Server.Time, SymbolName);
+            Print("SCAN       : candles {0}/{1}     combinations {2}/{3}",
+                _lastCandlesScanned, HistoryWindow, _lastCombinationsTested, MaxCombinationsPerScan);
+            Print("CANDIDATES : accepted {0}     rejected {1}", _lastCandidatesAccepted, _lastCandidatesRejected);
+            Print("REJECTIONS : no signal {0} | insufficient {1} | weak/OOS {2}",
+                _lastRejectedNoSignal, _lastRejectedInsufficient, _lastRejectedPerformance);
+            Print("SIGNAL     : {0}     SCAN: {1}     LAST COMPLETE: {2} UTC",
+                _lastSignal, _scanInProgress ? "IN PROGRESS" : "IDLE",
+                _lastScanCompleted == DateTime.MinValue ? "not yet" : _lastScanCompleted.ToString("HH:mm:ss"));
+            Print("ACCOUNT    : balance {0:F2} | equity {1:F2}", Account.Balance, Account.Equity);
+            Print("POSITIONS  : {0} open | floating net {1:F2}", open.Length, floatingNet);
+            Print("BOT        : trading {0} | state {1}", EnableTrading, _halted ? "HALTED" : "RUNNING");
+            Print("=======================================");
         }
 
         protected override void OnBarClosed()
@@ -234,9 +245,11 @@ namespace cAlgo.Robots
             if (stopPips <= 0 || takePips <= 0)
                 return;
 
-            int executionDirection = -scan.Direction; // Deliberately trade opposite to the validated signal.
-            TradeType type = executionDirection > 0 ? TradeType.Buy : TradeType.Sell;
-            Print("CONTRARIAN EXECUTION: detected={0} | placing={1}.",
+            // Execute in the same direction as the validated signal.
+            TradeType type = scan.Direction > 0 ? TradeType.Buy : TradeType.Sell;
+            Print("");
+            Print("========== ORDER EXECUTION ==========");
+            Print("SIGNAL: {0}  |  ORDER: {1}",
                 scan.Direction > 0 ? "BUY" : "SELL", type);
             int ordersToPlace = Math.Min(OrdersPerSignal, MaxOpenPositions - openPositions);
             Print("ORDER BATCH: direction={0} | requested={1} | volume/order={2} units | SL={3:F1} pips | TP={4:F1} pips.",
@@ -271,11 +284,25 @@ namespace cAlgo.Robots
             else if (p.NetProfit < 0)
                 _sessionLosses++;
 
-            Print("TRADE RESULT | {0} | position ID={1} | symbol={2} | direction={3} | volume={4} | entry={5} | exit={6} | pips={7:F2} | gross={8:F2} | net={9:F2} | close reason={10}",
-                resultLabel, p.Id, p.SymbolName, p.TradeType, p.VolumeInUnits,
-                p.EntryPrice, (p.TradeType == TradeType.Buy ? p.EntryPrice + p.Pips * Symbol.PipSize : p.EntryPrice - p.Pips * Symbol.PipSize), p.Pips, p.GrossProfit, p.NetProfit, args.Reason);
-            Print("SESSION RESULTS | closed trades={0} | wins={1} | losses={2} | realized net P/L={3:F2} | consecutive losses={4}",
-                _sessionTradesClosed, _sessionWins, _sessionLosses, _sessionRealizedNet, _consecutiveLosses);
+            Print("");
+            Print("========== TRADE CLOSED: {0} ==========", resultLabel);
+            Print("POSITION   : ID {0} | {1} | {2}", p.Id, p.SymbolName, p.TradeType);
+            Print("VOLUME     : {0} units", p.VolumeInUnits);
+            Print("PRICES     : entry {0} | exit {1}",
+                p.EntryPrice,
+                p.TradeType == TradeType.Buy
+                    ? p.EntryPrice + p.Pips * Symbol.PipSize
+                    : p.EntryPrice - p.Pips * Symbol.PipSize);
+            Print("RESULT     : {0:F2} pips | gross {1:F2} | net {2:F2}",
+                p.Pips, p.GrossProfit, p.NetProfit);
+            Print("CLOSE REASON: {0}", args.Reason);
+            Print("---------------------------------------");
+            Print("SESSION TOTALS");
+            Print("TRADES     : {0} closed | {1} wins | {2} losses",
+                _sessionTradesClosed, _sessionWins, _sessionLosses);
+            Print("NET P/L    : {0:F2} | consecutive losses: {1}",
+                _sessionRealizedNet, _consecutiveLosses);
+            Print("=======================================");
 
             if (p.NetProfit < 0)
                 _consecutiveLosses++;
