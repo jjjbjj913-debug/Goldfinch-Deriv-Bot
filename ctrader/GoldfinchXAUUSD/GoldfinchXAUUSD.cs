@@ -36,7 +36,7 @@ namespace cAlgo.Robots
         [Parameter("Maximum consecutive losses", DefaultValue = 3, MinValue = 1, MaxValue = 3)]
         public int MaxConsecutiveLosses { get; set; }
 
-        [Parameter("Cooldown after trade (minutes)", DefaultValue = 1, MinValue = 0, MaxValue = 240)]
+        [Parameter("Cooldown after trade (minutes)", DefaultValue = 0, MinValue = 0, MaxValue = 240)]
         public int CooldownMinutes { get; set; }
 
         private Bars _hourBars;
@@ -44,6 +44,7 @@ namespace cAlgo.Robots
         private int _consecutiveLosses;
         private DateTime _lastTradeClose = DateTime.MinValue;
         private bool _halted;
+        private bool _rescanRequested;
 
         protected override void OnStart()
         {
@@ -88,7 +89,18 @@ namespace cAlgo.Robots
                     Print("PROFIT EXIT FAILED: position={0} error={1}",
                         position.Id, close == null ? "no trade result" : close.Error.ToString());
                 else
+                {
                     Print("PROFIT EXIT SUCCEEDED: position={0}.", position.Id);
+                    _rescanRequested = true;
+                }
+            }
+
+            // Wait until every Goldfinch position on this symbol is flat before starting the next cycle.
+            if (_rescanRequested && Positions.FindAll(BotLabel, SymbolName).Length == 0)
+            {
+                _rescanRequested = false;
+                Print("CYCLE RESTART: all Goldfinch positions are closed; immediately rescanning the latest 500 candles.");
+                OnBarClosed();
             }
         }
 
@@ -219,7 +231,11 @@ namespace cAlgo.Robots
             if (p.NetProfit < 0)
                 _consecutiveLosses++;
             else if (p.NetProfit > 0)
+            {
                 _consecutiveLosses = 0;
+                _rescanRequested = true;
+                Print("PROFIT CLOSE DETECTED: next scan is queued as soon as all Goldfinch positions are flat.");
+            }
 
             Print("POSITION CLOSED: net={0:F2} | consecutive losses={1}",
                 p.NetProfit, _consecutiveLosses);
