@@ -92,7 +92,7 @@ function connectScan(market,stake){
     });
     got.expected=ids.length;
   };
-  const timer=setTimeout(()=>finish(Error("CONTRACT_SCAN_TIMEOUT")),18000);
+  const timer=setTimeout(()=>{if(got.quotesStarted&&got.ticks){got.quoteTimeout=true;complete();}else finish(Error("CONTRACT_SCAN_TIMEOUT"));},12000);
   ws.addEventListener("open",()=>{
     opened=true;
     ws.send(JSON.stringify({active_symbols:"brief",req_id:symbolsId}));
