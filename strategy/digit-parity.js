@@ -10,7 +10,7 @@ function wilsonLower(successes, samples, z = 1.96) {
 
 export function evaluateDigitParity({
   digits, evenBreakEven, oddBreakEven, lookback = 100,
-  holdout = 200, minPredictions = 50, safetyMargin = 0.02, confidenceZ = 1.96
+  holdout = 200, minPredictions = 50, safetyMargin = 0.02, confidenceZ = 2.81
 }) {
   if (!Array.isArray(digits) || digits.some(d => !Number.isInteger(d) || d < 0 || d > 9) ||
       !Number.isFinite(evenBreakEven) || evenBreakEven <= 0 || evenBreakEven >= 1 ||
@@ -58,7 +58,7 @@ export function evaluateDigitParity({
   const chosen = currentSide && evaluated[currentSide].eligible ? currentSide : null;
   return {
     ok: Boolean(chosen), reason: chosen ? "WALK_FORWARD_EDGE_VALIDATED" : "NO_VALIDATED_WALK_FORWARD_EDGE",
-    side: chosen, currentSide, lookback, holdout, confidence: "95% Wilson lower bound",
+    side: chosen, currentSide, lookback, holdout, confidence: "conservative one-sided Wilson bound, z=2.81 (Bonferroni-adjusted for 20 comparisons)",
     safetyMargin, even: evaluated.EVEN, odd: evaluated.ODD
   };
 }
