@@ -62,7 +62,7 @@ const nameOf = x => String(x?.underlying_symbol_name || x?.display_name || symbo
 const isVolatility = x => /volatility/i.test(nameOf(x)) ||
   /^R_\d+$/.test(symbolOf(x)) || /^1HZ\d+V$/.test(symbolOf(x));
 
-function finalDigit(price, pipSize) {
+export function finalDigit(price, pipSize) {
   const value = Number(price), pip = Number(pipSize);
   if (!Number.isFinite(value) || !Number.isFinite(pip) || pip <= 0) return null;
   const pipUnits = Math.round(value / pip);
