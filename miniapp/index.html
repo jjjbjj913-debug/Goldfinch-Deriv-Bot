@@ -67,13 +67,13 @@ footer{padding-bottom:4px}
 <p class="notice" id="digitConfigStatus">Settings are draft-only and are not connected to an execution engine. No trades can be placed.</p>
 <button id="rescanDigits" class="btn" style="width:100%;margin-top:8px;background:#1a3549;color:#d9edf9">Rescan Digit markets</button>
 </section>
+</section>
 <div class="section">SESSION CONTROLS</div><div class="actions"><button class="btn start" id="start" disabled>Start demo</button><button class="btn stop" id="stop" disabled>Stop</button></div>
 <p class="notice" id="lock">Controls remain locked until account verification, a persistent worker heartbeat, demo connection and trading safeguards are verified. No trades can be opened from this screen.</p>
 <nav class="tabs" aria-label="Main navigation"><button class="tab active" data-tab="overview"><span class="navicon">⌂</span>Home</button><button class="tab" data-tab="markets"><span class="navicon">▦</span>Markets</button><button class="tab" data-tab="trades"><span class="navicon">↗</span>Trades</button><button class="tab" data-tab="account"><span class="navicon">◉</span>Account</button></nav>
 <section class="panel" id="overview"><div class="row"><span>Worker heartbeat</span><b id="heartbeat">Checking…</b></div><div class="row"><span>Deriv connection</span><b id="connection">Checking…</b></div><div class="row"><span>Gold Options market</span><b id="marketStatus">Checking…</b></div><div class="row"><span>Volatility 10 market</span><b id="volatilityStatus">Checking…</b></div><div class="row"><span>Volatility 10 USD 1 quotes</span><b id="volatilityQuotes">Checking…</b></div><div class="row"><span>Rolling v8 signal</span><b id="scanner">Waiting…</b></div><div class="row"><span>Contract quote</span><b id="proposalStatus">Checking…</b></div><div class="row"><span>Trading state</span><b id="tradingState">STOPPED</b></div><div class="row"><span>Execution mode</span><b>DEMO_ONLY</b></div></section>
 <section class="panel" id="tradesView" hidden><p>Trade history is not available yet. The trading engine remains stopped.</p></section>
 <section class="panel" id="account" hidden><div class="row"><span>Account verification</span><b id="accountVerify">Checking…</b></div><div class="row"><span>Account ID</span><b id="accountId">Not available</b></div><div class="row"><span>Account type</span><b id="accountType">Demo only</b></div><div class="row"><span>Currency</span><b id="currency">Not available</b></div><div class="row"><span>Balance</span><b id="accountBalance">Not available</b></div><div class="row"><span>Connection diagnostic</span><b id="diagnostic">Waiting for worker</b></div></section>
-</section>
 <footer>GOLDFINCH · DEMO ENVIRONMENT · TRADING LOCKED</footer>
 </main>
 <script>
