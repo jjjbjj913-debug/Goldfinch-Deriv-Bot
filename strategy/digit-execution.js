@@ -117,11 +117,13 @@ export async function runDemoContractStep({storage,env,accountId,session}) {
   if(!scan||Date.now()-scan.cachedAt>15000){
     const url=new URL("https://goldfinch-telegram-miniapp.vercel.app/api/deriv/contract-scan");
     url.searchParams.set("market",session.market);url.searchParams.set("stake",String(session.stake));
-    const response=await fetch(url.toString(),{headers:{Accept:"application/json"},signal:AbortSignal.timeout(25000),cache:"no-store"});
-    if(!response.ok) throw new Error("CONTRACT_SCAN_UNAVAILABLE");
-    scan=await response.json();
-    if(!scan?.ok) throw new Error(scan?.reason||"CONTRACT_SCAN_INCOMPLETE");
-    await storage.put(cacheKey,{...scan,cachedAt:Date.now()});
+    try{
+      const response=await fetch(url.toString(),{headers:{Accept:"application/json"},signal:AbortSignal.timeout(25000),cache:"no-store"});
+      if(!response.ok)return {session,skipped:true,reason:"CONTRACT_SCAN_HTTP_"+response.status};
+      scan=await response.json();
+      if(!scan?.ok)return {session,skipped:true,reason:scan?.reason||"CONTRACT_SCAN_INCOMPLETE"};
+      await storage.put(cacheKey,{...scan,cachedAt:Date.now()});
+    }catch(error){return {session,skipped:true,reason:error?.message||"CONTRACT_SCAN_UNAVAILABLE"};}
   }
   const selected=scan.selected;
   if(!selected?.contract_type||!selected.ok) return {session,skipped:true,reason:scan.reason||"NO_VALIDATED_CONTRACT"};
