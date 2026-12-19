@@ -77,7 +77,7 @@ function connectScan(market,stake){
   const startQuotes=()=>{
     if(got.quotesStarted||!got.ticks||!got.symbolsReceived)return;
     got.quotesStarted=true;
-    if(!(got.pipSize>0))return finish(Error("MARKET_PIP_SIZE_MISSING"));
+    if(market!=="frxXAUUSD"&&!(got.pipSize>0))return finish(Error("MARKET_PIP_SIZE_MISSING"));
     const digitItems=market==="frxXAUUSD"?[]:[
       ...Array.from({length:9},(_,b)=>"DIGITOVER:"+b),
       ...Array.from({length:9},(_,i)=>"DIGITUNDER:"+(i+1)),
@@ -96,7 +96,7 @@ function connectScan(market,stake){
   ws.addEventListener("open",()=>{
     opened=true;
     ws.send(JSON.stringify({active_symbols:"brief",req_id:symbolsId}));
-    ws.send(JSON.stringify(market==="frxXAUUSD"?{ticks_history:market,count:1000,end:"latest",style:"candles",granularity:300,req_id:tickId}:{ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
+    ws.send(JSON.stringify(market==="frxXAUUSD"?{ticks_history:market,count:500,end:"latest",style:"candles",granularity:300,req_id:tickId}:{ticks_history:market,count:1000,end:"latest",style:"ticks",req_id:tickId}));
   });
   ws.addEventListener("message",e=>{
     let m;try{m=JSON.parse(e.data);}catch{return;}
@@ -116,7 +116,7 @@ function connectScan(market,stake){
     }
     if(id===tickId){
       got.ticks=market==="frxXAUUSD"?(m.candles||[]).map(x=>Number(x.close)):m.history?.prices||[];
-      if(got.ticks.length<900)return finish(Error("INSUFFICIENT_TICK_HISTORY"));
+      if(got.ticks.length<(market==="frxXAUUSD"?450:900))return finish(Error("INSUFFICIENT_TICK_HISTORY"));
       got.pipSize=got.pipSize||Number(m.pip_size)||null;startQuotes();return;
     }
     if(ids.includes(id)){
