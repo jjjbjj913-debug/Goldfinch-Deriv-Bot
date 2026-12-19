@@ -90,7 +90,7 @@ function runDigit(url, market, stake, side) {
           if(!contractId)return finish({ok:false,connected:true,reason:"BUY_RESULT_UNCERTAIN"});
           bought=true;
           ws.send(JSON.stringify({proposal_open_contract:1,contract_id:contractId,subscribe:1,req_id:74113}));
-        } else if(Number(msg.req_id)===74113){
+        } else if(Number(msg.req_id)===74113 || (contractId && msg.proposal_open_contract && String(msg.proposal_open_contract.contract_id)===String(contractId))){
           if(msg.error)return finish({ok:false,connected:true,reason:"SETTLEMENT_STREAM_ERROR",contract_id:contractId});
           const p=msg.proposal_open_contract;
           if(!p||String(p.contract_id)!==String(contractId)||!(p.is_sold||p.is_expired))return;
