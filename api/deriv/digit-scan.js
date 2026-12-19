@@ -62,7 +62,7 @@ const nameOf = x => String(x?.underlying_symbol_name || x?.display_name || symbo
 const isVolatility = x => /volatility/i.test(nameOf(x)) ||
   /^R_\d+$/.test(symbolOf(x)) || /^1HZ\d+V$/.test(symbolOf(x));
 
-export export function effectivePipSize(activePipSize, historyPrecision) {
+export function effectivePipSize(activePipSize, historyPrecision) {
   const active = Number(activePipSize);
   if (Number.isFinite(active) && active > 0) return active;
   const precision = Number(historyPrecision);
