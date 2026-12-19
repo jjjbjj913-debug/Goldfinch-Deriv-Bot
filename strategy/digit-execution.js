@@ -10,7 +10,7 @@ async function getValidatedSide(market) {
   const scan = await response.json();
   if (!scan?.ok || !Array.isArray(scan.markets)) throw new Error("SIGNAL_SCAN_INCOMPLETE");
   const row = scan.markets.find(x => x.symbol === market);
-  if (!row?.walk_forward?.ok || !["EVEN", "ODD"].includes(row.walk_forward.side)) throw new Error("NO_VALIDATED_WALK_FORWARD_EDGE");
+  if (!row?.walk_forward?.ok || !["EVEN", "ODD"].includes(row.walk_forward.side)) return null;
   const quote = row.quotes?.[row.walk_forward.side];
   if (!quote?.available || !Number.isFinite(quote.break_even_win_rate_pct)) throw new Error("VALIDATED_SIDE_QUOTE_UNAVAILABLE");
   return { side: row.walk_forward.side, validation: row.walk_forward };
@@ -89,7 +89,9 @@ export async function recordDigitSettlement(storage, session, contractId, result
 export async function runDemoDigitStep({ storage, env, accountId, session }) {
   if (!session?.running || session.open) throw new Error("ENTRY_BLOCKED");
   // No entry unless the current market has a walk-forward-validated side.
-  const { side, validation } = await getValidatedSide(session.market);
+  const signal = await getValidatedSide(session.market);
+  if (!signal) return { session, skipped: true, reason: "NO_VALIDATED_WALK_FORWARD_EDGE" };
+  const { side, validation } = signal;
   const orderId = crypto.randomUUID();
   let pending = reserveEntry(session, orderId);
   pending = { ...pending, nextSide: side === "EVEN" ? "ODD" : "EVEN" };
