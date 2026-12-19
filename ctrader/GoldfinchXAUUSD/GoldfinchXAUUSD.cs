@@ -234,7 +234,10 @@ namespace cAlgo.Robots
             if (stopPips <= 0 || takePips <= 0)
                 return;
 
-            int executionDirection = -scan.Direction; // Deliberately trade opposite to the validated signal.\n            TradeType type = executionDirection > 0 ? TradeType.Buy : TradeType.Sell;\n            Print("CONTRARIAN EXECUTION: detected={0} | placing={1}.",\n                scan.Direction > 0 ? "BUY" : "SELL", type);
+            int executionDirection = -scan.Direction; // Deliberately trade opposite to the validated signal.
+            TradeType type = executionDirection > 0 ? TradeType.Buy : TradeType.Sell;
+            Print("CONTRARIAN EXECUTION: detected={0} | placing={1}.",
+                scan.Direction > 0 ? "BUY" : "SELL", type);
             int ordersToPlace = Math.Min(OrdersPerSignal, MaxOpenPositions - openPositions);
             Print("ORDER BATCH: direction={0} | requested={1} | volume/order={2} units | SL={3:F1} pips | TP={4:F1} pips.",
                 type, ordersToPlace, volume, stopPips, takePips);
