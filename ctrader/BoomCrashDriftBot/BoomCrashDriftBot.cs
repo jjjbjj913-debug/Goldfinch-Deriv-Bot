@@ -170,7 +170,7 @@ namespace cAlgo.Robots
             }
 
             ManageSellBreakEven();
-            if (_sellCycleMode) CheckEarlySpikeWarning();
+            if (SymbolName.ToUpperInvariant().Contains("BOOM")) CheckEarlySpikeWarning();
             if (ShowStopTargetLines) DrawOpenPositionLevels();
             if (!_earlyBoomBuy) return;
 
