@@ -1,9 +1,10 @@
-name: Build Vol75TrendBot cTrader cBot
+name: Build Vol75OptimizerBot cTrader cBot
 on:
   push:
     branches: [compile-boomcrashdriftbot]
     paths:
-      - 'newcs/**'
+      - 'newcs/Vol75OptimizerBot.cs'
+      - 'newcs/Vol75OptimizerBot.csproj'
       - '.github/workflows/build-newcs.yml'
   workflow_dispatch:
 permissions:
@@ -17,16 +18,16 @@ jobs:
         with:
           dotnet-version: '6.0.x'
       - name: Restore
-        run: dotnet restore newcs/Vol75TrendBot.csproj
+        run: dotnet restore newcs/Vol75OptimizerBot.csproj
       - name: Build
-        run: dotnet build newcs/Vol75TrendBot.csproj --configuration Release --no-restore
+        run: dotnet build newcs/Vol75OptimizerBot.csproj --configuration Release --no-restore
       - name: Verify compiled cBot
         run: |
-          find newcs -type f -name '*.algo' -print
-          test "$(find newcs -type f -name '*.algo' | wc -l)" -ge 1
+          find newcs/bin/Release -type f -name '*.algo' -print
+          test -f newcs/bin/Release/net6.0/Vol75OptimizerBot.algo
       - uses: actions/upload-artifact@v4
         with:
-          name: Vol75TrendBot-algo
-          path: newcs/**/*.algo
+          name: Vol75OptimizerBot-algo
+          path: newcs/bin/Release/net6.0/Vol75OptimizerBot.algo
           if-no-files-found: error
           retention-days: 30
