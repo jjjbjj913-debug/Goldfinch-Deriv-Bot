@@ -14,7 +14,7 @@ namespace cAlgo.Robots
         private int _wins, _losses, _closed;
         private double _net;
 
-        [Parameter("Enable trading (demo only)", DefaultValue = false)]
+        [Parameter("Enable automatic trading (demo only)", DefaultValue = true)]
         public bool EnableTrading { get; set; }
 
         [Parameter("Volume (lots)", DefaultValue = 0.01, MinValue = 0.01, Step = 0.01)]
@@ -56,7 +56,7 @@ namespace cAlgo.Robots
 
             Print("========================================");
             Print("GOLDFINCH BOOM 1000 STARTED | {0} | {1}", SymbolName, TimeFrame);
-            Print("Mode: DEMO ONLY | Trading enabled: {0}", EnableTrading);
+            Print("Mode: DEMO ONLY | Automatic trading enabled: {0}", EnableTrading);
             Print("BUY: bearish impulse exhaustion + bullish engulf/reclaim.");
             Print("SELL: bullish impulse exhaustion + bearish engulf/breakdown.");
             Print("Risk: SL {0} ATR | TP {1} ATR | session drawdown {2}%.", StopAtr, TargetAtr, DrawdownLimitPercent);
@@ -69,7 +69,7 @@ namespace cAlgo.Robots
             if (_halted || Bars.Count < Math.Max(60, AtrPeriod + ImpulseLookback + 10) || _m5 == null || _m5.Count < TrendEmaPeriod + 5)
                 return;
 
-            int i = Bars.Count - 2; // last fully closed M1 candle
+            int i = Bars.Count - 2;
             if (i <= _lastSignalBar)
                 return;
             _lastSignalBar = i;
@@ -121,13 +121,11 @@ namespace cAlgo.Robots
             if (m5Ema <= 0)
                 return;
 
-            // BUY: a meaningful preceding decline, then a bullish reversal confirmation.
             bool buy = priorMove <= -ImpulseAtr * atr
                 && (bullishEngulf || bullishReclaim)
                 && Bars.ClosePrices[i] > Bars.ClosePrices[i - 1]
                 && m5Close >= m5Ema;
 
-            // SELL: a meaningful preceding rise, then a bearish reversal confirmation.
             bool sell = priorMove >= ImpulseAtr * atr
                 && (bearishEngulf || bearishBreakdown)
                 && Bars.ClosePrices[i] < Bars.ClosePrices[i - 1]
