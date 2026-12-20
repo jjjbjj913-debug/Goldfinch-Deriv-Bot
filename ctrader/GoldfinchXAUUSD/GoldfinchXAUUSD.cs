@@ -33,9 +33,6 @@ namespace cAlgo.Robots
         [Parameter("Take profit (ATR)", DefaultValue = 1.0, MinValue = 0.5, MaxValue = 2.0, Step = 0.1)]
         public double TargetAtr { get; set; }
 
-        [Parameter("Maximum consecutive losses", DefaultValue = 3, MinValue = 1, MaxValue = 3)]
-        public int MaxConsecutiveLosses { get; set; }
-
 
         private Bars _hourBars;
         private Bars _fiveMinuteBars;
@@ -44,7 +41,6 @@ namespace cAlgo.Robots
         private int _buyWins;
         private int _sellWins;
         private double _sessionStartEquity;
-        private int _consecutiveLosses;
         private int _forcedScanIndex = -1;
         private bool _halted;
         private bool _rescanRequested;
@@ -87,8 +83,7 @@ namespace cAlgo.Robots
                 HistoryWindow, TimeFrame, MaxCombinationsPerScan);
             Print("Execution: {0} order(s) per signal, max {1} open position(s); no post-trade countdown.",
                 OrdersPerSignal, MaxOpenPositions);
-            Print("Risk: SL={0} ATR, fallback TP={1} ATR, halt after {2} consecutive losses or 4% session drawdown.",
-                StopAtr, TargetAtr, MaxConsecutiveLosses);
+            Print("Risk: SL={0} ATR, fallback TP={1} ATR; 4% session drawdown protection remains active. No consecutive-loss halt.", StopAtr, TargetAtr);
 
             if (!EnableTrading)
                 Print("SAFE MODE: Enable trading is false. Signals will be scanned but no orders will be placed.");
@@ -166,12 +161,6 @@ namespace cAlgo.Robots
             if (Account.Equity <= _sessionStartEquity * (1.0 - SessionDrawdownLimit))
             {
                 Halt("4% session drawdown limit reached");
-                return;
-            }
-
-            if (_consecutiveLosses >= MaxConsecutiveLosses)
-            {
-                Halt("maximum consecutive losses reached");
                 return;
             }
 
@@ -324,26 +313,20 @@ namespace cAlgo.Robots
             Print("SESSION TOTALS");
             Print("TRADES     : {0} closed | {1} wins | {2} losses",
                 _sessionTradesClosed, _sessionWins, _sessionLosses);
-            Print("NET P/L    : {0:F2} | consecutive losses: {1}",
-                _sessionRealizedNet, _consecutiveLosses);
+            Print("NET P/L    : {0:F2}", _sessionRealizedNet);
             Print("BUY STATS  : {0} wins | {1} losses", _buyWins, _buyLosses);
             Print("SELL STATS : {0} wins | {1} losses", _sellWins, _sellLosses);
             Print("=======================================");
 
             if (p.NetProfit < 0)
             {
-                _consecutiveLosses++;
-                Print("LOSS RECORDED: no countdown is applied; consecutive-loss protection remains active.");
+                Print("LOSS RECORDED: no consecutive-loss halt or post-trade countdown is applied.");
             }
             else if (p.NetProfit > 0)
             {
-                _consecutiveLosses = 0;
                 _rescanRequested = true;
                 Print("PROFIT CLOSE DETECTED: next scan is queued as soon as all Goldfinch positions are flat.");
             }
-
-            if (_consecutiveLosses >= MaxConsecutiveLosses)
-                Halt("three consecutive losing trades; manual restart required");
         }
 
         private void Halt(string reason)
@@ -673,7 +656,7 @@ namespace cAlgo.Robots
         protected override void OnStop()
         {
             Positions.Closed -= OnPositionClosed;
-            Print("GOLDFINCH stopped. Consecutive losses this run: {0}", _consecutiveLosses);
+            Print("GOLDFINCH stopped.");
         }
     }
 }
