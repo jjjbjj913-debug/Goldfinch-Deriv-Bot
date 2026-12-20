@@ -58,7 +58,7 @@ namespace cAlgo.Robots
         private int _sessionWins;
         private int _sessionLosses;
         private double _sessionRealizedNet;
-        private readonly List<string> _scanChartObjects = new List<string>();
+        private double[] _closePrefix;
 
         protected override void OnStart()
         {
@@ -73,7 +73,7 @@ namespace cAlgo.Robots
             _hourBars = MarketData.GetBars(TimeFrame.Hour);
             _fiveMinuteBars = MarketData.GetBars(TimeFrame.Minute5);
             Positions.Closed += OnPositionClosed;
-            Timer.Start(TimeSpan.FromSeconds(5));
+            Timer.Start(TimeSpan.FromMilliseconds(250));
 
             Print("");
             Print("=======================================");
@@ -127,6 +127,14 @@ namespace cAlgo.Robots
         protected override void OnTimer()
         {
             Position[] open = Positions.FindAll(BotLabel, SymbolName);
+            if (!_halted && _rescanRequested && open.Length == 0 && !_scanInProgress)
+            {
+                _rescanRequested = false;
+                _forcedScanIndex = Math.Max(0, Bars.Count - 2);
+                Print("FAST CYCLE: flat; immediately starting the next scan on the latest completed candle.");
+                OnBarClosed();
+                open = Positions.FindAll(BotLabel, SymbolName);
+            }
             double floatingNet = 0.0;
             foreach (Position position in open)
                 floatingNet += position.NetProfit;
@@ -165,6 +173,7 @@ namespace cAlgo.Robots
                 return;
             }
 
+            _rescanRequested = true; // stay in the scan loop while flat; a live position pauses rescanning
             int index = _forcedScanIndex >= 0 ? _forcedScanIndex : Bars.Count - 1;
             _forcedScanIndex = -1;
             double atr = AtrAt(Bars, index, AtrPeriod);
@@ -319,15 +328,8 @@ namespace cAlgo.Robots
             Print("SELL STATS : {0} wins | {1} losses", _sellWins, _sellLosses);
             Print("=======================================");
 
-            if (p.NetProfit < 0)
-            {
-                Print("LOSS RECORDED: no consecutive-loss halt or post-trade countdown is applied.");
-            }
-            else if (p.NetProfit > 0)
-            {
-                _rescanRequested = true;
-                Print("PROFIT CLOSE DETECTED: next scan is queued as soon as all Goldfinch positions are flat.");
-            }
+            _rescanRequested = true;
+            Print("TRADE CLOSED: next scan is queued immediately when all Goldfinch positions are flat; no win/loss cooldown.");
         }
 
         private void Halt(string reason)
@@ -371,6 +373,9 @@ namespace cAlgo.Robots
         private ScanResult Scan(int current)
         {
             _scanInProgress = true;
+            _closePrefix = new double[Bars.Count + 1];
+            for (int p = 0; p < Bars.Count; p++)
+                _closePrefix[p + 1] = _closePrefix[p] + Bars.ClosePrices[p];
             _lastCombinationsTested = 0;
             _lastCandidatesAccepted = 0;
             _lastCandidatesRejected = 0;
@@ -378,7 +383,6 @@ namespace cAlgo.Robots
             _lastRejectedInsufficient = 0;
             _lastRejectedPerformance = 0;
             _lastSignal = "SCANNING";
-            ClearScanChartArrows();
             int first = Math.Max(110, current - HistoryWindow + 1);
             int usable = current - first - Horizon - 2;
             if (usable < 80)
@@ -395,7 +399,6 @@ namespace cAlgo.Robots
             Candidate bestBuy = null, bestSell = null;
             int accepted = 0, tested = 0;
             int rejectedNoSignal = 0, rejectedInsufficient = 0, rejectedPerformance = 0;
-            DateTime lastProgressLog = DateTime.UtcNow;
             DateTime lastHeartbeatLog = DateTime.UtcNow;
 
             // 19 fast periods x 40 slow periods x 20 momentum periods x 2 directions = 30,400 candidates.
@@ -409,10 +412,6 @@ namespace cAlgo.Robots
                 _lastCombinationsTested = tested;
                 bool isReverse = reverse == 1;
                 int direction = SignalAt(current, fast, slow, momentum, isReverse);
-                // Find the most recent historical candle on which this combination produced a signal.
-                // One marker per combination keeps the 500-candle chart readable.
-                int arrowCandle = FindMostRecentSignal(first, current, fast, slow, momentum, isReverse);
-                string arrowName = arrowCandle >= 0 ? "GoldfinchScan_" + tested : null;
                 bool combinationAccepted = false;
 
                 if (direction == 0)
@@ -446,11 +445,6 @@ namespace cAlgo.Robots
                             accepted++;
                             combinationAccepted = true;
                             _lastCandidatesAccepted = accepted;
-                            // Accepted candidates are highlighted by their actual BUY/SELL direction.
-                            if (arrowName != null)
-                                DrawCombinationArrow(arrowName, arrowCandle, SignalAt(arrowCandle, fast, slow, momentum, isReverse),
-                                    tested, AtrAt(Bars, arrowCandle, AtrPeriod),
-                                    SignalAt(arrowCandle, fast, slow, momentum, isReverse) > 0 ? Color.Green : Color.Red);
                             Print("CANDIDATE ACCEPTED: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
                                 direction > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
                                 fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
@@ -476,14 +470,6 @@ namespace cAlgo.Robots
                     }
                 }
 
-                // Rejected combinations with a real historical signal are shown in grey.
-                if (arrowName != null && !combinationAccepted)
-                {
-                    int historicalDirection = SignalAt(arrowCandle, fast, slow, momentum, isReverse);
-                    DrawCombinationArrow(arrowName, arrowCandle, historicalDirection, tested,
-                        AtrAt(Bars, arrowCandle, AtrPeriod), Color.Gray);
-                }
-
                 _lastCandidatesRejected = tested - accepted;
                 _lastRejectedNoSignal = rejectedNoSignal;
                 _lastRejectedInsufficient = rejectedInsufficient;
@@ -498,13 +484,6 @@ namespace cAlgo.Robots
                     lastHeartbeatLog = DateTime.UtcNow;
                 }
 
-                if ((DateTime.UtcNow - lastProgressLog).TotalSeconds >= 1.0)
-                {
-                    Print("OPTIMIZER PROGRESS: tested={0}/{1} | accepted={2} | rejected={3} (no signal={4}, insufficient samples={5}, weak/out-of-sample={6}) | BUY weight={7:F3} | SELL weight={8:F3}.",
-                        tested, MaxCombinationsPerScan, accepted, tested - accepted,
-                        rejectedNoSignal, rejectedInsufficient, rejectedPerformance, buyWeight, sellWeight);
-                    lastProgressLog = DateTime.UtcNow;
-                }
             }
 
             _lastCombinationsTested = tested;
@@ -561,40 +540,6 @@ namespace cAlgo.Robots
                 selected.Direction > 0 ? "BUY" : "SELL", selected.Fast, selected.Slow,
                 selected.Momentum, selected.Reverse, result.VoteShare, result.Score);
             return result;
-        }
-
-        private int FindMostRecentSignal(int first, int current, int fast, int slow, int momentum, bool reverse)
-        {
-            for (int i = current; i >= first; i--)
-            {
-                if (SignalAt(i, fast, slow, momentum, reverse) != 0)
-                    return i;
-            }
-            return -1;
-        }
-
-        private void ClearScanChartArrows()
-        {
-            foreach (string name in _scanChartObjects)
-                Chart.RemoveObject(name);
-            _scanChartObjects.Clear();
-        }
-
-        private void DrawCombinationArrow(string name, int candleIndex, int direction, int combinationNumber, double atr, Color color)
-        {
-            if (candleIndex < 0 || candleIndex >= Bars.Count || atr <= 0)
-                return;
-
-            // Spread arrows into narrow lanes around the scan candle so they remain distinguishable.
-            int lane = combinationNumber % 60;
-            double offset = atr * (0.015 + lane * 0.003);
-            double price = direction > 0
-                ? Bars.LowPrices[candleIndex] - offset
-                : Bars.HighPrices[candleIndex] + offset;
-            Chart.DrawIcon(name, direction > 0 ? ChartIconType.UpArrow : ChartIconType.DownArrow,
-                Bars.OpenTimes[candleIndex], price, color);
-            if (!_scanChartObjects.Contains(name))
-                _scanChartObjects.Add(name);
         }
 
         private Metrics Evaluate(int from, int to, int fast, int slow, int momentum, bool reverse)
@@ -702,6 +647,8 @@ namespace cAlgo.Robots
         {
             if (index - period + 1 < 0)
                 return 0;
+            if (ReferenceEquals(bars, Bars) && _closePrefix != null && _closePrefix.Length == bars.Count + 1)
+                return (_closePrefix[index + 1] - _closePrefix[index - period + 1]) / period;
             double sum = 0;
             for (int i = index - period + 1; i <= index; i++)
                 sum += bars.ClosePrices[i];
