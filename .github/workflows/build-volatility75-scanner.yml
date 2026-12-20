@@ -1,0 +1,32 @@
+name: Build Volatility 75 Candle Scanner cTrader cBot
+on:
+  push:
+    branches: [compile-boomcrashdriftbot]
+    paths:
+      - 'ctrader/Volatility75CandleScanner/**'
+      - '.github/workflows/build-volatility75-scanner.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Restore
+        run: dotnet restore ctrader/Volatility75CandleScanner/Volatility75CandleScanner.csproj
+      - name: Build
+        run: dotnet build ctrader/Volatility75CandleScanner/Volatility75CandleScanner.csproj --configuration Release --no-restore
+      - name: Verify compiled cBot
+        run: |
+          find ctrader/Volatility75CandleScanner -type f -name '*.algo' -print
+          test "$(find ctrader/Volatility75CandleScanner -type f -name '*.algo' | wc -l)" -ge 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Volatility75CandleScanner-algo
+          path: ctrader/Volatility75CandleScanner/**/*.algo
+          if-no-files-found: error
+          retention-days: 30
