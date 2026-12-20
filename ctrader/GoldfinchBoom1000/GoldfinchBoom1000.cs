@@ -29,11 +29,20 @@ namespace cAlgo.Robots
         [Parameter("Take profit (ATR)", DefaultValue = 1.5, MinValue = 0.5, MaxValue = 8.0, Step = 0.1)]
         public double TargetAtr { get; set; }
 
-        [Parameter("Impulse lookback", DefaultValue = 5, MinValue = 3, MaxValue = 12)]
-        public int ImpulseLookback { get; set; }
+        [Parameter("Pre-spike lookback candles", DefaultValue = 5, MinValue = 3, MaxValue = 12)]
+        public int PreSpikeLookback { get; set; }
 
-        [Parameter("Impulse minimum (ATR)", DefaultValue = 1.2, MinValue = 0.5, MaxValue = 4.0, Step = 0.1)]
-        public double ImpulseAtr { get; set; }
+        [Parameter("Compression threshold (ATR)", DefaultValue = 0.85, MinValue = 0.3, MaxValue = 1.5, Step = 0.05)]
+        public double CompressionAtr { get; set; }
+
+        [Parameter("Bullish pressure candles", DefaultValue = 3, MinValue = 2, MaxValue = 5)]
+        public int PressureCandles { get; set; }
+
+        [Parameter("Minimum pressure rise (ATR)", DefaultValue = 0.20, MinValue = 0.05, MaxValue = 1.0, Step = 0.05)]
+        public double PressureRiseAtr { get; set; }
+
+        [Parameter("Maximum signal candle range (ATR)", DefaultValue = 1.25, MinValue = 0.5, MaxValue = 2.5, Step = 0.05)]
+        public double MaxSignalRangeAtr { get; set; }
 
         [Parameter("M5 EMA period", DefaultValue = 20, MinValue = 5, MaxValue = 100)]
         public int TrendEmaPeriod { get; set; }
@@ -54,19 +63,15 @@ namespace cAlgo.Robots
             _m5 = MarketData.GetBars(TimeFrame.Minute5);
             Positions.Closed += OnPositionClosed;
 
-            Print("========================================");
-            Print("GOLDFINCH BOOM 1000 STARTED | {0} | {1}", SymbolName, TimeFrame);
-            Print("Mode: DEMO ONLY | Automatic trading enabled: {0}", EnableTrading);
-            Print("BUY: bearish impulse exhaustion + bullish engulf/reclaim.");
-            Print("SELL: bullish impulse exhaustion + bearish engulf/breakdown.");
+            Print("GOLDFINCH BOOM 1000 | PRE-SPIKE SETUP MODE | {0} | {1}", SymbolName, TimeFrame);
+            Print("BUY setup: tight recent ranges + sustained bullish pressure + no oversized breakout candle.");
+            Print("This is an early-warning heuristic, not a prediction or guarantee that a spike is imminent.");
             Print("Risk: SL {0} ATR | TP {1} ATR | session drawdown {2}%.", StopAtr, TargetAtr, DrawdownLimitPercent);
-            Print("No martingale, no grid, one open position maximum.");
-            Print("========================================");
         }
 
         protected override void OnBar()
         {
-            if (_halted || Bars.Count < Math.Max(60, AtrPeriod + ImpulseLookback + 10) || _m5 == null || _m5.Count < TrendEmaPeriod + 5)
+            if (_halted || Bars.Count < Math.Max(60, AtrPeriod + PreSpikeLookback + 10) || _m5 == null || _m5.Count < TrendEmaPeriod + 5)
                 return;
 
             int i = Bars.Count - 2;
@@ -77,7 +82,7 @@ namespace cAlgo.Robots
             if (_startEquity > 0 && Account.Equity <= _startEquity * (1.0 - DrawdownLimitPercent / 100.0))
             {
                 _halted = true;
-                Print("RISK HALT: session drawdown limit of {0}% reached. No more entries this run.", DrawdownLimitPercent);
+                Print("RISK HALT: session drawdown limit of {0}% reached.", DrawdownLimitPercent);
                 return;
             }
 
@@ -91,29 +96,28 @@ namespace cAlgo.Robots
             if (atr <= 0)
                 return;
 
-            double priorMove = Bars.ClosePrices[i - 1] - Bars.ClosePrices[i - 1 - ImpulseLookback];
+            // Measure the candles before the signal candle. Low average range can indicate compression.
+            double rangeSum = 0;
+            for (int n = i - PreSpikeLookback; n < i; n++)
+                rangeSum += Bars.HighPrices[n] - Bars.LowPrices[n];
+            double averageRange = rangeSum / PreSpikeLookback;
+            bool compressed = averageRange <= CompressionAtr * atr;
+
+            // Count bullish closes and measure the net upward pressure across recent completed candles.
+            int bullishCloses = 0;
+            for (int n = i - PressureCandles + 1; n <= i; n++)
+                if (Bars.ClosePrices[n] > Bars.ClosePrices[n - 1])
+                    bullishCloses++;
+
+            double pressureRise = Bars.ClosePrices[i] - Bars.ClosePrices[i - PressureCandles];
+            bool pressure = bullishCloses >= PressureCandles - 1 && pressureRise >= PressureRiseAtr * atr;
+
+            double signalRange = Bars.HighPrices[i] - Bars.LowPrices[i];
             double body = Math.Abs(Bars.ClosePrices[i] - Bars.OpenPrices[i]);
-            double range = Bars.HighPrices[i] - Bars.LowPrices[i];
-            if (range <= 0)
-                return;
-
-            bool bullishEngulf = Bars.ClosePrices[i] > Bars.OpenPrices[i]
-                && Bars.ClosePrices[i - 1] < Bars.OpenPrices[i - 1]
-                && Bars.OpenPrices[i] <= Bars.ClosePrices[i - 1]
-                && Bars.ClosePrices[i] >= Bars.OpenPrices[i - 1];
-
-            bool bearishEngulf = Bars.ClosePrices[i] < Bars.OpenPrices[i]
-                && Bars.ClosePrices[i - 1] > Bars.OpenPrices[i - 1]
-                && Bars.OpenPrices[i] >= Bars.ClosePrices[i - 1]
-                && Bars.ClosePrices[i] <= Bars.OpenPrices[i - 1];
-
-            bool bullishReclaim = Bars.ClosePrices[i] > Bars.HighPrices[i - 1]
-                && Bars.ClosePrices[i] > Bars.OpenPrices[i]
-                && body >= range * 0.45;
-
-            bool bearishBreakdown = Bars.ClosePrices[i] < Bars.LowPrices[i - 1]
-                && Bars.ClosePrices[i] < Bars.OpenPrices[i]
-                && body >= range * 0.45;
+            double lowerWick = Math.Min(Bars.OpenPrices[i], Bars.ClosePrices[i]) - Bars.LowPrices[i];
+            bool earlyCandle = signalRange > 0 && signalRange <= MaxSignalRangeAtr * atr;
+            bool bullishClose = Bars.ClosePrices[i] > Bars.OpenPrices[i];
+            bool rejection = lowerWick >= Math.Max(body * 0.35, Symbol.TickSize * 2);
 
             int m5Index = _m5.Count - 2;
             double m5Close = _m5.ClosePrices[m5Index];
@@ -121,40 +125,26 @@ namespace cAlgo.Robots
             if (m5Ema <= 0)
                 return;
 
-            bool buy = priorMove <= -ImpulseAtr * atr
-                && (bullishEngulf || bullishReclaim)
-                && Bars.ClosePrices[i] > Bars.ClosePrices[i - 1]
-                && m5Close >= m5Ema;
+            // M5 is a soft context filter: it no longer requires price to be above the EMA,
+            // which previously delayed counter-drift Boom spike entries.
+            bool notDeeplyExtended = m5Close >= m5Ema - 0.75 * atr;
+            bool buy = compressed && pressure && earlyCandle && bullishClose && rejection && notDeeplyExtended;
 
-            bool sell = priorMove >= ImpulseAtr * atr
-                && (bearishEngulf || bearishBreakdown)
-                && Bars.ClosePrices[i] < Bars.ClosePrices[i - 1]
-                && m5Close <= m5Ema;
+            Print("PRE-SPIKE SCAN {0} | compression={1} avgRange/ATR={2:F2} | bullishCloses={3}/{4} | rise={5:F2} ATR | rejection={6} | M5 context={7}.",
+                Bars.OpenTimes[i], compressed, averageRange / atr, bullishCloses, PressureCandles, pressureRise / atr, rejection, notDeeplyExtended);
 
-            if (buy && sell)
-            {
-                Print("SCAN {0}: rejected; conflicting BUY and SELL conditions.", Bars.OpenTimes[i]);
+            if (!buy)
                 return;
-            }
 
-            if (!buy && !sell)
-            {
-                Print("SCAN {0}: no confirmed reversal | impulse={1:F2} ATR | M5 close/EMA={2:F2}/{3:F2}.",
-                    Bars.OpenTimes[i], priorMove / atr, m5Close, m5Ema);
-                return;
-            }
-
-            TradeType side = buy ? TradeType.Buy : TradeType.Sell;
             double stopPips = StopAtr * atr / Symbol.PipSize;
             double targetPips = TargetAtr * atr / Symbol.PipSize;
 
-            Print("SIGNAL CONFIRMED: {0} | time={1} | impulse={2:F2} ATR | ATR={3:F5} | M5 EMA={4:F5}.",
-                side, Bars.OpenTimes[i], priorMove / atr, atr, m5Ema);
+            Print("EARLY BUY SETUP: {0} | time={1} | setup detected before a large expansion candle; spike timing is not guaranteed.",
+                SymbolName, Bars.OpenTimes[i]);
 
             if (!EnableTrading)
             {
-                Print("SIGNAL ONLY: trading is disabled. No order placed. Proposed SL={0:F1} pips, TP={1:F1} pips.",
-                    stopPips, targetPips);
+                Print("SIGNAL ONLY: trading disabled. Proposed SL={0:F1} pips, TP={1:F1} pips.", stopPips, targetPips);
                 return;
             }
 
@@ -165,13 +155,13 @@ namespace cAlgo.Robots
                 return;
             }
 
-            TradeResult result = ExecuteMarketOrder(side, SymbolName, volume, Label, stopPips, targetPips,
-                "Goldfinch Boom 1000 reversal");
+            TradeResult result = ExecuteMarketOrder(TradeType.Buy, SymbolName, volume, Label, stopPips, targetPips,
+                "Goldfinch Boom 1000 early spike setup");
             if (result == null || !result.IsSuccessful)
                 Print("ORDER FAILED: {0}", result == null ? "No trade result" : result.Error.ToString());
             else
-                Print("ORDER OPENED: {0} | position={1} | volume={2} | SL={3:F1} pips | TP={4:F1} pips.",
-                    side, result.Position.Id, volume, stopPips, targetPips);
+                Print("EARLY BUY OPENED | position={0} | volume={1} | SL={2:F1} pips | TP={3:F1} pips.",
+                    result.Position.Id, volume, stopPips, targetPips);
         }
 
         private double Atr(Bars bars, int index, int period)
@@ -207,8 +197,7 @@ namespace cAlgo.Robots
             if (p.NetProfit > 0) _wins++; else if (p.NetProfit < 0) _losses++;
             Print("TRADE CLOSED | {0} | {1} | net={2:F2} | pips={3:F1} | reason={4}",
                 p.TradeType, p.Id, p.NetProfit, p.Pips, args.Reason);
-            Print("SESSION JOURNAL | closed={0} wins={1} losses={2} net={3:F2}.",
-                _closed, _wins, _losses, _net);
+            Print("SESSION JOURNAL | closed={0} wins={1} losses={2} net={3:F2}.", _closed, _wins, _losses, _net);
         }
 
         protected override void OnStop()
