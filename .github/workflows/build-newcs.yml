@@ -24,10 +24,10 @@ jobs:
       - name: Verify compiled cBot
         run: |
           find newcs/bin/Release -type f -name '*.algo' -print
-          test -f newcs/bin/Release/net6.0/Vol75OptimizerBot.algo
+          test -f newcs/bin/Release/net6.0/Goldfinch-Deriv-Bot.algo
       - uses: actions/upload-artifact@v4
         with:
           name: Vol75OptimizerBot-algo
-          path: newcs/bin/Release/net6.0/Vol75OptimizerBot.algo
+          path: newcs/bin/Release/net6.0/Goldfinch-Deriv-Bot.algo
           if-no-files-found: error
           retention-days: 30
