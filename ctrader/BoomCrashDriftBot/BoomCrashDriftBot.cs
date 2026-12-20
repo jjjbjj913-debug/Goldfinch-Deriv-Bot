@@ -138,6 +138,11 @@ namespace cAlgo.Robots
             _day = Server.Time.Date;
             _dayStartEquity = Account.Equity;
             Print("Trading {0} on {1}. Boom mode: {2}", _side, SymbolName, BoomMode);
+
+            // Seed visible chart diagnostics immediately when the bot starts.
+            if (Bars.Count >= AtrPeriod + 5 && ShowSpikeWatchZone &&
+                name.Contains("BOOM"))
+                DrawSpikeWatchZone(Bars.Count - 2);
         }
 
         protected override void OnTick()
@@ -246,6 +251,31 @@ namespace cAlgo.Robots
             ManageTimeExit();
             if (_earlyBoomBuy && _cooldown > 0) _cooldown--;
 
+            // Draw chart diagnostics in BOTH entry modes, before any strategy-specific early return.
+            if (Bars.Count >= AtrPeriod + 5)
+            {
+                int visualBar = Bars.Count - 2;
+                if (ShowSpikeWatchZone && SymbolName.ToUpperInvariant().Contains("BOOM"))
+                    DrawSpikeWatchZone(visualBar);
+
+                double visualAtr = _atr.Result[visualBar - 1];
+                if (!double.IsNaN(visualAtr) && visualAtr > 0 && ShowSpikeDetectionArrows)
+                {
+                    double visualRange = Bars.HighPrices[visualBar] - Bars.LowPrices[visualBar];
+                    bool confirmedVisualSpike = visualRange >= visualAtr * SpikeAtrMultiple &&
+                        Bars.ClosePrices[visualBar] > Bars.OpenPrices[visualBar];
+                    if (confirmedVisualSpike)
+                    {
+                        Chart.DrawIcon("CONFIRMED_SPIKE_" + Bars.OpenTimes[visualBar].Ticks,
+                            ChartIconType.DownArrow, Bars.OpenTimes[visualBar],
+                            Bars.HighPrices[visualBar] + Symbol.PipSize * 3, Color.Red);
+                        Chart.DrawText("SPIKE_CONFIRMED_" + Bars.OpenTimes[visualBar].Ticks,
+                            "SPIKE CONFIRMED", Bars.OpenTimes[visualBar],
+                            Bars.HighPrices[visualBar] + Symbol.PipSize * 8, Color.Red);
+                    }
+                }
+            }
+
             // Early Boom BUY entries are evaluated in OnTick; do not also run drift entries.
             if (_earlyBoomBuy) return;
 
@@ -255,19 +285,7 @@ namespace cAlgo.Robots
             if (double.IsNaN(atr) || atr <= 0) return;
 
             double range = Bars.HighPrices[last] - Bars.LowPrices[last];
-            if (ShowSpikeWatchZone && SymbolName.ToUpperInvariant().Contains("BOOM"))
-                DrawSpikeWatchZone(last);
             bool spikeCandle = range >= atr * SpikeAtrMultiple;
-
-            if (spikeCandle && Bars.ClosePrices[last] > Bars.OpenPrices[last] && ShowSpikeDetectionArrows)
-            {
-                Chart.DrawIcon("CONFIRMED_SPIKE_" + Bars.OpenTimes[last].Ticks,
-                    ChartIconType.DownArrow, Bars.OpenTimes[last],
-                    Bars.HighPrices[last] + Symbol.PipSize * 3, Color.Red);
-                Chart.DrawText("SPIKE_CONFIRMED_" + Bars.OpenTimes[last].Ticks,
-                    "SPIKE CONFIRMED", Bars.OpenTimes[last],
-                    Bars.HighPrices[last] + Symbol.PipSize * 8, Color.Red);
-            }
 
             if (_sellCycleMode && spikeCandle && Bars.ClosePrices[last] > Bars.OpenPrices[last])
             {
