@@ -66,7 +66,7 @@ namespace cAlgo.Robots
         [Parameter("Risk per trade (% equity)", Group = "Risk", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 3, Step = 0.05)]
         public double RiskPercent { get; set; }
 
-        [Parameter("Max open trades", Group = "Risk", DefaultValue = 2, MinValue = 1, MaxValue = 10)]
+        [Parameter("Max open trades per cycle", Group = "Risk", DefaultValue = 15, MinValue = 1, MaxValue = 15)]
         public int MaxOpenTrades { get; set; }
 
         [Parameter("Max daily loss (% equity)", Group = "Risk", DefaultValue = 2, MinValue = 0.1)]
@@ -261,10 +261,32 @@ namespace cAlgo.Robots
                 : Bars.ClosePrices[last] > Bars.OpenPrices[last];
             if (!withDrift) return;
 
-            Open(atr);
+            if (_sellCycleMode)
+                OpenSellBatch(atr);
+            else
+                Open(atr);
         }
 
-        private void Open(double atr)
+        private void OpenSellBatch(double atr)
+        {
+            // Submit orders back-to-back on the same signal bar for closely clustered entries.
+            for (int i = 0; i < MaxOpenTrades; i++)
+            {
+                if (Positions.FindAll(BotLabel, SymbolName).Length >= MaxOpenTrades) break;
+                if (Account.FreeMargin <= 0)
+                {
+                    Print("SELL batch stopped: insufficient free margin after {0} orders.", i);
+                    break;
+                }
+                if (!Open(atr))
+                {
+                    Print("SELL batch stopped after {0} successful orders; next order could not be placed.", i);
+                    break;
+                }
+            }
+        }
+
+        private bool Open(double atr)
         {
             double entry = _side == TradeType.Buy ? Symbol.Ask : Symbol.Bid;
             double slDist = atr * SlAtrMultiple;
@@ -278,12 +300,12 @@ namespace cAlgo.Robots
             if (volume < Symbol.VolumeInUnitsMin)
             {
                 Print("Risk budget too small for min volume on {0}; skipped.", SymbolName);
-                return;
+                return false;
             }
             if (volume > Symbol.VolumeInUnitsMax) volume = Symbol.VolumeInUnitsMax;
 
             var res = ExecuteMarketOrder(_side, SymbolName, volume, BotLabel);
-            if (!res.IsSuccessful) { Print("Order failed: {0}", res.Error); return; }
+            if (!res.IsSuccessful) { Print("Order failed (possibly insufficient margin): {0}", res.Error); return false; }
 
             double sl = _side == TradeType.Buy ? entry - slDist : entry + slDist;
             double tp = _side == TradeType.Buy ? entry + tpDist : entry - tpDist;
@@ -293,7 +315,10 @@ namespace cAlgo.Robots
             {
                 Print("Could not set SL/TP, closing position for safety.");
                 ClosePosition(res.Position);
+                return false;
             }
+
+            return true;
         }
 
         private void ManageSellBreakEven()
