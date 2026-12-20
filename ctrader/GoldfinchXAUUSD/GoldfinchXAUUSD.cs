@@ -54,6 +54,7 @@ namespace cAlgo.Robots
         private int _lastRejectedPerformance;
         private string _lastSignal = "NONE";
         private DateTime _lastScanCompleted = DateTime.MinValue;
+        private DateTime _lastStatusLog = DateTime.MinValue;
         private int _sessionTradesClosed;
         private int _sessionWins;
         private int _sessionLosses;
@@ -138,6 +139,10 @@ namespace cAlgo.Robots
             double floatingNet = 0.0;
             foreach (Position position in open)
                 floatingNet += position.NetProfit;
+
+            if (_lastStatusLog != DateTime.MinValue && (Server.Time - _lastStatusLog).TotalSeconds < 5.0)
+                return;
+            _lastStatusLog = Server.Time;
 
             Print("");
             Print("========== GOLDFINCH STATUS ==========");
