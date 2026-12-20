@@ -1,0 +1,32 @@
+name: Build BoomCrashDriftBot cTrader cBot
+on:
+  push:
+    branches: [compile-boomcrashdriftbot]
+    paths:
+      - 'ctrader/BoomCrashDriftBot/**'
+      - '.github/workflows/build-boomcrashdriftbot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Restore
+        run: dotnet restore ctrader/BoomCrashDriftBot/BoomCrashDriftBot.csproj
+      - name: Build
+        run: dotnet build ctrader/BoomCrashDriftBot/BoomCrashDriftBot.csproj --configuration Release --no-restore
+      - name: Verify compiled cBot
+        run: |
+          find ctrader/BoomCrashDriftBot -type f -name '*.algo' -print
+          test "$(find ctrader/BoomCrashDriftBot -type f -name '*.algo' | wc -l)" -ge 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BoomCrashDriftBot-algo
+          path: ctrader/BoomCrashDriftBot/**/*.algo
+          if-no-files-found: error
+          retention-days: 30
