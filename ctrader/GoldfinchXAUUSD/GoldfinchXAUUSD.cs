@@ -36,8 +36,6 @@ namespace cAlgo.Robots
         [Parameter("Maximum consecutive losses", DefaultValue = 3, MinValue = 1, MaxValue = 3)]
         public int MaxConsecutiveLosses { get; set; }
 
-        [Parameter("Cooldown after trade (minutes)", DefaultValue = 15, MinValue = 0, MaxValue = 240)]
-        public int CooldownMinutes { get; set; }
 
         private Bars _hourBars;
         private Bars _fiveMinuteBars;
@@ -47,7 +45,7 @@ namespace cAlgo.Robots
         private int _sellWins;
         private double _sessionStartEquity;
         private int _consecutiveLosses;
-        private DateTime _lastTradeClose = DateTime.MinValue;
+        private int _forcedScanIndex = -1;
         private bool _halted;
         private bool _rescanRequested;
         private bool _scanInProgress;
@@ -87,7 +85,7 @@ namespace cAlgo.Robots
             Print("=======================================");
             Print("Strategy: scans up to {0} recent {1} candles; optimizer uses fit/validation/blind holdout, H1 and completed M5 trend filters, plus M1 momentum confirmation.",
                 HistoryWindow, TimeFrame, MaxCombinationsPerScan);
-            Print("Execution: {0} order(s) per signal, max {1} open position(s); 15-minute default cooldown after a trade.",
+            Print("Execution: {0} order(s) per signal, max {1} open position(s); no post-trade countdown.",
                 OrdersPerSignal, MaxOpenPositions);
             Print("Risk: SL={0} ATR, fallback TP={1} ATR, halt after {2} consecutive losses or 4% session drawdown.",
                 StopAtr, TargetAtr, MaxConsecutiveLosses);
@@ -124,7 +122,8 @@ namespace cAlgo.Robots
             if (_rescanRequested && Positions.FindAll(BotLabel, SymbolName).Length == 0)
             {
                 _rescanRequested = false;
-                Print("CYCLE RESTART: all Goldfinch positions are closed; immediately rescanning the latest 500 candles.");
+                _forcedScanIndex = Math.Max(0, Bars.Count - 2); // use the newest fully closed candle, not the still-forming bar
+                Print("CYCLE RESTART: all Goldfinch positions are flat; immediately rescanning 500 candles through the latest closed candle (index {0}).", _forcedScanIndex);
                 OnBarClosed();
             }
         }
@@ -176,7 +175,8 @@ namespace cAlgo.Robots
                 return;
             }
 
-            int index = Bars.Count - 1;
+            int index = _forcedScanIndex >= 0 ? _forcedScanIndex : Bars.Count - 1;
+            _forcedScanIndex = -1;
             double atr = AtrAt(Bars, index, AtrPeriod);
             double baseAtr = AverageAtr(Bars, index, 100);
             if (atr <= 0 || baseAtr <= 0)
@@ -251,13 +251,6 @@ namespace cAlgo.Robots
                 return;
             }
 
-            if (_lastTradeClose != DateTime.MinValue &&
-                (Server.Time - _lastTradeClose).TotalMinutes < CooldownMinutes)
-            {
-                Print("RISK BLOCK: cooldown active.");
-                return;
-            }
-
             double volume = Symbol.NormalizeVolumeInUnits(
                 Symbol.QuantityToVolumeInUnits(VolumeLots), RoundingMode.Down);
             if (volume < Symbol.VolumeInUnitsMin)
@@ -301,7 +294,6 @@ namespace cAlgo.Robots
             if (p.Label != BotLabel || p.SymbolName != SymbolName)
                 return;
 
-            _lastTradeClose = Server.Time;
             _sessionTradesClosed++;
             _sessionRealizedNet += p.NetProfit;
             string resultLabel = p.NetProfit > 0 ? "PROFIT" : p.NetProfit < 0 ? "LOSS" : "BREAKEVEN";
@@ -341,7 +333,7 @@ namespace cAlgo.Robots
             if (p.NetProfit < 0)
             {
                 _consecutiveLosses++;
-                Print("LOSS COOLDOWN: next entry blocked for {0} minute(s), subject to the configured cooldown.", CooldownMinutes);
+                Print("LOSS RECORDED: no countdown is applied; consecutive-loss protection remains active.");
             }
             else if (p.NetProfit > 0)
             {
