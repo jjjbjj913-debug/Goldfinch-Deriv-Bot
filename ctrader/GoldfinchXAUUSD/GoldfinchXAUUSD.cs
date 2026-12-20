@@ -14,6 +14,7 @@ namespace cAlgo.Robots
         private const double StopAtr = 1.5;
         private const double MinVote = 0.60;
         private const double SessionDrawdownLimit = 0.04;
+        // Optimized continuous scan cycle; no post-trade cooldown.
 
         [Parameter("Enable trading (demo only)", DefaultValue = true)]
         public bool EnableTrading { get; set; }
