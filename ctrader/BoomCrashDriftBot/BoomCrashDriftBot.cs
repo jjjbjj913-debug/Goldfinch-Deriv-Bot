@@ -2,72 +2,56 @@ using System;
 using System.Linq;
 using cAlgo.API;
 using cAlgo.API.Indicators;
-using cAlgo.API.Internals;
 
 namespace cAlgo.Robots
 {
-    /// <summary>
-    /// Boom / Crash drift scalper for cTrader (Deriv synthetic indices). Attach to ONE chart (e.g. BOOM_100 M1).
-    /// Boom indices drift DOWN between random upward spikes  -> bot SELLS the drift.
-    /// Crash indices drift UP   between random downward spikes -> bot BUYS the drift.
-    /// Direction is detected from the symbol name (BOOM / CRASH) or can be forced.
-    /// Spikes are random, so every trade has a hard stop beyond typical spike size, a cap on open trades,
-    /// a cooldown after any spike, and a daily loss limit. This does NOT remove spike risk.
-    /// </summary>
     [Robot(TimeZone = TimeZones.UTC, AccessRights = AccessRights.None)]
     public class BoomCrashDriftBot : Robot
     {
-        public enum DirectionMode { Auto, SellOnly, BuyOnly }
-
-        [Parameter("Direction", Group = "Strategy", DefaultValue = DirectionMode.Auto)]
-        public DirectionMode Direction { get; set; }
-
-        [Parameter("ATR Period", Group = "Strategy", DefaultValue = 14, MinValue = 2)]
+        [Parameter("ATR Period", Group = "Setup", DefaultValue = 14, MinValue = 3)]
         public int AtrPeriod { get; set; }
 
-        [Parameter("Spike candle size (x ATR)", Group = "Strategy", DefaultValue = 4.0, MinValue = 1.5, Step = 0.5)]
-        public double SpikeAtrMultiple { get; set; }
+        [Parameter("Compression candles", Group = "Setup", DefaultValue = 4, MinValue = 2, MaxValue = 12)]
+        public int CompressionCandles { get; set; }
 
-        [Parameter("Cooldown after spike (bars)", Group = "Strategy", DefaultValue = 5, MinValue = 0)]
-        public int CooldownBars { get; set; }
+        [Parameter("Compression max range (x ATR)", Group = "Setup", DefaultValue = 1.8, MinValue = 0.5, Step = 0.1)]
+        public double CompressionAtr { get; set; }
 
-        [Parameter("Take profit (x ATR)", Group = "Strategy", DefaultValue = 1.0, MinValue = 0.1, Step = 0.1)]
-        public double TpAtrMultiple { get; set; }
+        [Parameter("Breakout buffer (x ATR)", Group = "Setup", DefaultValue = 0.05, MinValue = 0, Step = 0.01)]
+        public double BreakoutBufferAtr { get; set; }
 
-        [Parameter("Stop loss (x ATR)", Group = "Strategy", DefaultValue = 8.0, MinValue = 1, Step = 0.5)]
-        public double SlAtrMultiple { get; set; }
+        [Parameter("Minimum bullish candles", Group = "Setup", DefaultValue = 2, MinValue = 1, MaxValue = 5)]
+        public int MinimumBullishCandles { get; set; }
 
-        [Parameter("Max bars in trade", Group = "Strategy", DefaultValue = 30, MinValue = 1)]
-        public int MaxBarsInTrade { get; set; }
+        [Parameter("Stop loss (x ATR)", Group = "Risk", DefaultValue = 1.5, MinValue = 0.5, Step = 0.1)]
+        public double SlAtr { get; set; }
 
-        [Parameter("Risk per trade (% equity)", Group = "Risk", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 3, Step = 0.05)]
+        [Parameter("Take profit (x ATR)", Group = "Risk", DefaultValue = 2.0, MinValue = 0.5, Step = 0.1)]
+        public double TpAtr { get; set; }
+
+        [Parameter("Risk per trade (% equity)", Group = "Risk", DefaultValue = 0.1, MinValue = 0.01, MaxValue = 1, Step = 0.01)]
         public double RiskPercent { get; set; }
 
-        [Parameter("Max open trades", Group = "Risk", DefaultValue = 2, MinValue = 1, MaxValue = 10)]
-        public int MaxOpenTrades { get; set; }
-
-        [Parameter("Max daily loss (% equity)", Group = "Risk", DefaultValue = 2, MinValue = 0.1)]
+        [Parameter("Max daily loss (% equity)", Group = "Risk", DefaultValue = 1.0, MinValue = 0.1, MaxValue = 5, Step = 0.1)]
         public double MaxDailyLossPercent { get; set; }
 
-        [Parameter("Bot label", Group = "General", DefaultValue = "BoomCrashDriftBot")]
+        [Parameter("Cooldown candles", Group = "Risk", DefaultValue = 8, MinValue = 0)]
+        public int CooldownCandles { get; set; }
+
+        [Parameter("Bot label", Group = "General", DefaultValue = "BoomEarlySetupBuy")]
         public string BotLabel { get; set; }
 
         private AverageTrueRange _atr;
-        private int _cooldown;
-        private double _dayStartEquity;
         private DateTime _day;
-        private TradeType _side;
+        private double _dayStartEquity;
+        private int _lastEntryBar = -100000;
+        private int _lastSignalBar = -1;
 
         protected override void OnStart()
         {
-            string name = SymbolName.ToUpperInvariant();
-            if (Direction == DirectionMode.SellOnly) _side = TradeType.Sell;
-            else if (Direction == DirectionMode.BuyOnly) _side = TradeType.Buy;
-            else if (name.Contains("BOOM")) _side = TradeType.Sell;
-            else if (name.Contains("CRASH")) _side = TradeType.Buy;
-            else
+            if (!SymbolName.ToUpperInvariant().Contains("BOOM"))
             {
-                Print("Symbol {0} is not Boom/Crash. Set Direction manually or use a Boom/Crash chart. Stopping.", SymbolName);
+                Print("This early BUY strategy is intended for a Boom symbol. Current symbol: {0}. Stopping.", SymbolName);
                 Stop();
                 return;
             }
@@ -75,10 +59,10 @@ namespace cAlgo.Robots
             _atr = Indicators.AverageTrueRange(Bars, AtrPeriod, MovingAverageType.Simple);
             _day = Server.Time.Date;
             _dayStartEquity = Account.Equity;
-            Print("Trading {0} on {1}", _side, SymbolName);
+            Print("Boom early-setup BUY monitor started on {0}. Signals are probabilistic, not spike predictions.", SymbolName);
         }
 
-        protected override void OnBar()
+        protected override void OnTick()
         {
             if (Server.Time.Date != _day)
             {
@@ -86,71 +70,91 @@ namespace cAlgo.Robots
                 _dayStartEquity = Account.Equity;
             }
 
-            ManageTimeExit();
-
-            if (Bars.Count < AtrPeriod + 5) return;
-            int last = Bars.Count - 2;
-            double atr = _atr.Result[last - 1];
-            if (double.IsNaN(atr) || atr <= 0) return;
-
-            double range = Bars.HighPrices[last] - Bars.LowPrices[last];
-            if (range >= atr * SpikeAtrMultiple)
-            {
-                _cooldown = CooldownBars;
+            if (Bars.Count < AtrPeriod + CompressionCandles + 5)
                 return;
+
+            if (Account.Equity <= _dayStartEquity * (1.0 - MaxDailyLossPercent / 100.0))
+                return;
+
+            if (Positions.FindAll(BotLabel, SymbolName).Length > 0)
+                return;
+
+            int currentBar = Bars.Count - 1;
+            if (currentBar - _lastEntryBar <= CooldownCandles || _lastSignalBar == currentBar)
+                return;
+
+            int lastClosed = Bars.Count - 2;
+            double atr = _atr.Result[lastClosed];
+            if (double.IsNaN(atr) || atr <= 0)
+                return;
+
+            int first = lastClosed - CompressionCandles + 1;
+            double highest = double.MinValue;
+            double lowest = double.MaxValue;
+            int bullish = 0;
+
+            for (int i = first; i <= lastClosed; i++)
+            {
+                highest = Math.Max(highest, Bars.HighPrices[i]);
+                lowest = Math.Min(lowest, Bars.LowPrices[i]);
+                if (Bars.ClosePrices[i] > Bars.OpenPrices[i])
+                    bullish++;
             }
-            if (_cooldown > 0) { _cooldown--; return; }
 
-            if (Account.Equity <= _dayStartEquity * (1 - MaxDailyLossPercent / 100.0)) return;
-            if (Positions.FindAll(BotLabel, SymbolName).Length >= MaxOpenTrades) return;
+            bool compressed = highest - lowest <= atr * CompressionAtr;
+            bool bullishPressure = bullish >= MinimumBullishCandles;
+            int recent = lastClosed;
+            double candleRange = Math.Max(Bars.HighPrices[recent] - Bars.LowPrices[recent], Symbol.TickSize);
+            double lowerWick = Math.Min(Bars.OpenPrices[recent], Bars.ClosePrices[recent]) - Bars.LowPrices[recent];
+            bool rejection = lowerWick / candleRange >= 0.25;
+            double trigger = Bars.HighPrices[lastClosed] + atr * BreakoutBufferAtr;
 
-            bool withDrift = _side == TradeType.Sell
-                ? Bars.ClosePrices[last] < Bars.OpenPrices[last]
-                : Bars.ClosePrices[last] > Bars.OpenPrices[last];
-            if (!withDrift) return;
+            if (!compressed || !bullishPressure || !rejection || Symbol.Ask < trigger)
+                return;
 
-            Open(atr);
+            _lastSignalBar = currentBar;
+            OpenBuy(atr);
         }
 
-        private void Open(double atr)
+        private void OpenBuy(double atr)
         {
-            double entry = _side == TradeType.Buy ? Symbol.Ask : Symbol.Bid;
-            double slDist = atr * SlAtrMultiple;
-            double tpDist = atr * TpAtrMultiple;
+            double stopDistance = atr * SlAtr;
+            double targetDistance = atr * TpAtr;
+            double stopTicks = stopDistance / Symbol.TickSize;
+            if (stopTicks <= 0 || Symbol.TickValue <= 0)
+                return;
 
-            double slTicks = slDist / Symbol.TickSize;
             double riskMoney = Account.Equity * RiskPercent / 100.0;
-            double volume = riskMoney / (slTicks * Symbol.TickValue);
+            double volume = riskMoney / (stopTicks * Symbol.TickValue);
             volume = Symbol.NormalizeVolumeInUnits(volume, RoundingMode.Down);
-
             if (volume < Symbol.VolumeInUnitsMin)
             {
-                Print("Risk budget too small for min volume on {0}; skipped.", SymbolName);
+                Print("Skipped BUY: calculated volume is below the symbol minimum.");
                 return;
             }
-            if (volume > Symbol.VolumeInUnitsMax) volume = Symbol.VolumeInUnitsMax;
 
-            var res = ExecuteMarketOrder(_side, SymbolName, volume, BotLabel);
-            if (!res.IsSuccessful) { Print("Order failed: {0}", res.Error); return; }
-
-            double sl = _side == TradeType.Buy ? entry - slDist : entry + slDist;
-            double tp = _side == TradeType.Buy ? entry + tpDist : entry - tpDist;
-            var m1 = res.Position.ModifyStopLossPrice(sl);
-            var m2 = res.Position.ModifyTakeProfitPrice(tp);
-            if (!m1.IsSuccessful || !m2.IsSuccessful)
+            volume = Math.Min(volume, Symbol.VolumeInUnitsMax);
+            var result = ExecuteMarketOrder(TradeType.Buy, SymbolName, volume, BotLabel);
+            if (!result.IsSuccessful || result.Position == null)
             {
-                Print("Could not set SL/TP, closing position for safety.");
-                ClosePosition(res.Position);
+                Print("BUY order failed: {0}", result.Error);
+                return;
             }
-        }
 
-        private void ManageTimeExit()
-        {
-            foreach (var p in Positions.FindAll(BotLabel, SymbolName))
+            double entry = result.Position.EntryPrice;
+            var sl = result.Position.ModifyStopLossPrice(entry - stopDistance);
+            var tp = result.Position.ModifyTakeProfitPrice(entry + targetDistance);
+            if (!sl.IsSuccessful || !tp.IsSuccessful)
             {
-                int barsOpen = Bars.Count(b => b.OpenTime >= p.EntryTime);
-                if (barsOpen > MaxBarsInTrade) ClosePosition(p);
+                Print("Could not apply protection; closing position.");
+                ClosePosition(result.Position);
+                return;
             }
+
+            _lastEntryBar = Bars.Count - 1;
+            Print("Early-setup BUY opened. Compression={0:F2} ATR; bullish candles={1}/{2}. This is not a prediction guarantee.",
+                (Bars.HighPrices[Bars.Count - 2] - Bars.LowPrices[Bars.Count - 2]) / atr,
+                MinimumBullishCandles, CompressionCandles);
         }
     }
 }
