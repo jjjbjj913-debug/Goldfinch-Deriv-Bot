@@ -58,6 +58,7 @@ namespace cAlgo.Robots
         private int _sessionWins;
         private int _sessionLosses;
         private double _sessionRealizedNet;
+        private readonly List<string> _scanChartObjects = new List<string>();
 
         protected override void OnStart()
         {
@@ -377,6 +378,7 @@ namespace cAlgo.Robots
             _lastRejectedInsufficient = 0;
             _lastRejectedPerformance = 0;
             _lastSignal = "SCANNING";
+            ClearScanChartArrows();
             int first = Math.Max(110, current - HistoryWindow + 1);
             int usable = current - first - Horizon - 2;
             if (usable < 80)
@@ -407,6 +409,12 @@ namespace cAlgo.Robots
                 _lastCombinationsTested = tested;
                 bool isReverse = reverse == 1;
                 int direction = SignalAt(current, fast, slow, momentum, isReverse);
+                string arrowName = null;
+                if (direction != 0)
+                {
+                    arrowName = "GoldfinchScan_" + tested;
+                    DrawCombinationArrow(arrowName, current, direction, tested, AtrAt(Bars, current, AtrPeriod), Color.Gray);
+                }
 
                 if (direction == 0)
                 {
@@ -438,6 +446,9 @@ namespace cAlgo.Robots
                         {
                             accepted++;
                             _lastCandidatesAccepted = accepted;
+                            // Accepted candidates are highlighted by their actual BUY/SELL direction.
+                            if (arrowName != null)
+                                DrawCombinationArrow(arrowName, current, direction, tested, AtrAt(Bars, current, AtrPeriod), direction > 0 ? Color.Green : Color.Red);
                             Print("CANDIDATE ACCEPTED: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
                                 direction > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
                                 fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
@@ -540,6 +551,30 @@ namespace cAlgo.Robots
                 selected.Direction > 0 ? "BUY" : "SELL", selected.Fast, selected.Slow,
                 selected.Momentum, selected.Reverse, result.VoteShare, result.Score);
             return result;
+        }
+
+        private void ClearScanChartArrows()
+        {
+            foreach (string name in _scanChartObjects)
+                Chart.RemoveObject(name);
+            _scanChartObjects.Clear();
+        }
+
+        private void DrawCombinationArrow(string name, int candleIndex, int direction, int combinationNumber, double atr, Color color)
+        {
+            if (candleIndex < 0 || candleIndex >= Bars.Count || atr <= 0)
+                return;
+
+            // Spread arrows into narrow lanes around the scan candle so they remain distinguishable.
+            int lane = combinationNumber % 60;
+            double offset = atr * (0.015 + lane * 0.003);
+            double price = direction > 0
+                ? Bars.LowPrices[candleIndex] - offset
+                : Bars.HighPrices[candleIndex] + offset;
+            Chart.DrawIcon(name, direction > 0 ? ChartIconType.UpArrow : ChartIconType.DownArrow,
+                Bars.OpenTimes[candleIndex], price, color);
+            if (!_scanChartObjects.Contains(name))
+                _scanChartObjects.Add(name);
         }
 
         private Metrics Evaluate(int from, int to, int fast, int slow, int momentum, bool reverse)
