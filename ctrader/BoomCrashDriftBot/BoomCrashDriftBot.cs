@@ -48,6 +48,18 @@ namespace cAlgo.Robots
         [Parameter("Early warning bullish body (% range)", Group = "Spike Detection", DefaultValue = 60, MinValue = 30, MaxValue = 95)]
         public double EarlyWarningBodyPercent { get; set; }
 
+        [Parameter("Show BUY entry markers", Group = "Chart Display", DefaultValue = true)]
+        public bool ShowBuyEntryMarkers { get; set; }
+
+        [Parameter("Show SL / TP lines", Group = "Chart Display", DefaultValue = true)]
+        public bool ShowStopTargetLines { get; set; }
+
+        [Parameter("Show spike watch zone", Group = "Chart Display", DefaultValue = true)]
+        public bool ShowSpikeWatchZone { get; set; }
+
+        [Parameter("Watch zone lookback bars", Group = "Chart Display", DefaultValue = 8, MinValue = 3, MaxValue = 30)]
+        public int WatchZoneLookbackBars { get; set; }
+
         [Parameter("ATR Period", Group = "Strategy", DefaultValue = 14, MinValue = 2)]
         public int AtrPeriod { get; set; }
 
@@ -159,6 +171,7 @@ namespace cAlgo.Robots
 
             ManageSellBreakEven();
             if (_sellCycleMode) CheckEarlySpikeWarning();
+            if (ShowStopTargetLines) DrawOpenPositionLevels();
             if (!_earlyBoomBuy) return;
 
             if (Server.Time.Date != _day)
@@ -242,6 +255,8 @@ namespace cAlgo.Robots
             if (double.IsNaN(atr) || atr <= 0) return;
 
             double range = Bars.HighPrices[last] - Bars.LowPrices[last];
+            if (ShowSpikeWatchZone && SymbolName.ToUpperInvariant().Contains("BOOM"))
+                DrawSpikeWatchZone(last);
             bool spikeCandle = range >= atr * SpikeAtrMultiple;
 
             if (spikeCandle && Bars.ClosePrices[last] > Bars.OpenPrices[last] && ShowSpikeDetectionArrows)
@@ -407,7 +422,68 @@ namespace cAlgo.Robots
                 return false;
             }
 
+            if (ShowBuyEntryMarkers && _side == TradeType.Buy)
+            {
+                string marker = "BUY_ENTRY_" + res.Position.Id;
+                Chart.DrawIcon(marker, ChartIconType.UpArrow, res.Position.EntryTime,
+                    res.Position.EntryPrice - Symbol.PipSize * 4, Color.Lime);
+                Chart.DrawText(marker + "_TEXT", "BUY ENTRY", res.Position.EntryTime,
+                    res.Position.EntryPrice - Symbol.PipSize * 12, Color.Lime);
+            }
+
+            if (ShowStopTargetLines) DrawPositionLevels(res.Position);
             return true;
+        }
+
+        private void DrawPositionLevels(Position position)
+        {
+            if (!ShowStopTargetLines) return;
+
+            string key = position.Id.ToString();
+            if (position.StopLoss.HasValue)
+            {
+                var slLine = Chart.DrawHorizontalLine("POSITION_SL_" + key,
+                    position.StopLoss.Value, Color.Red, 2, LineStyle.Solid);
+                slLine.IsInteractive = false;
+                Chart.DrawText("POSITION_SL_LABEL_" + key, "SL",
+                    Server.Time, position.StopLoss.Value, Color.Red);
+            }
+
+            if (position.TakeProfit.HasValue)
+            {
+                var tpLine = Chart.DrawHorizontalLine("POSITION_TP_" + key,
+                    position.TakeProfit.Value, Color.LimeGreen, 2, LineStyle.Solid);
+                tpLine.IsInteractive = false;
+                Chart.DrawText("POSITION_TP_LABEL_" + key, "TP",
+                    Server.Time, position.TakeProfit.Value, Color.LimeGreen);
+            }
+        }
+
+        private void DrawOpenPositionLevels()
+        {
+            foreach (var position in Positions.FindAll(BotLabel, SymbolName))
+                DrawPositionLevels(position);
+        }
+
+        private void DrawSpikeWatchZone(int last)
+        {
+            int first = Math.Max(0, last - WatchZoneLookbackBars + 1);
+            double highest = double.MinValue;
+            double lowest = double.MaxValue;
+
+            for (int i = first; i <= last; i++)
+            {
+                highest = Math.Max(highest, Bars.HighPrices[i]);
+                lowest = Math.Min(lowest, Bars.LowPrices[i]);
+            }
+
+            string key = "SPIKE_WATCH_ZONE_" + Bars.OpenTimes[last].Ticks;
+            var zone = Chart.DrawRectangle(key, Bars.OpenTimes[first], highest,
+                Bars.OpenTimes[last], lowest, Color.FromArgb(35, 30, 144, 255));
+            zone.IsFilled = true;
+            zone.IsInteractive = false;
+            Chart.DrawText(key + "_LABEL", "SPIKE WATCH ZONE",
+                Bars.OpenTimes[last], highest, Color.DodgerBlue);
         }
 
         private void ManageSellBreakEven()
