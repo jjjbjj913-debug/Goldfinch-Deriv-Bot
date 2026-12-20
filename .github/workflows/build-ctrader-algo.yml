@@ -8,6 +8,7 @@ on:
     paths:
       - "ctrader/GoldfinchXAUUSD/**"
       - "ctrader/GoldfinchTrial5Sec/**"
+      - "ctrader/GoldfinchSMC/**"
       - ".github/workflows/build-ctrader-algo.yml"
 
 permissions:
@@ -58,5 +59,31 @@ jobs:
         with:
           name: Goldfinch-5-Second-Trial
           path: ctrader/GoldfinchTrial5Sec/**/*.algo
+          if-no-files-found: error
+          retention-days: 14
+
+  build-smc:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore SMC bot
+        run: dotnet restore ctrader/GoldfinchSMC/GoldfinchSMC.csproj
+      - name: Build SMC bot
+        run: dotnet build ctrader/GoldfinchSMC/GoldfinchSMC.csproj --configuration Release --no-restore
+      - name: Verify SMC .algo exists
+        shell: bash
+        run: |
+          find ctrader/GoldfinchSMC -type f -name '*.algo' -print
+          test -n "$(find ctrader/GoldfinchSMC -type f -name '*.algo' -print -quit)"
+      - name: Upload SMC .algo
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoldfinchSMC-algo
+          path: ctrader/GoldfinchSMC/**/*.algo
           if-no-files-found: error
           retention-days: 14
