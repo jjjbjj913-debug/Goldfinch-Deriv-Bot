@@ -256,12 +256,51 @@ namespace cAlgo.Robots
 
             if (_sellCycleMode && spikeCandle && Bars.ClosePrices[last] > Bars.OpenPrices[last])
             {
-                _sellCycleStartEquity = Account.Equity;
-                _sellCycleActive = true;
-                _sellCyclePaused = false;
+                // A confirmed upward Boom spike is the reversal signal:
+                // close every SELL opened by this bot, then open one BUY.
                 _cooldown = CooldownBars;
-                Print("New upward Boom spike detected. SELL cycle armed; target is {0} {1}.",
-                    SellCycleProfitTarget, Account.Asset.Name);
+                var botPositions = Positions.FindAll(BotLabel, SymbolName);
+                bool allSellsClosed = true;
+
+                foreach (var position in botPositions)
+                {
+                    if (position.TradeType != TradeType.Sell) continue;
+                    var closeResult = ClosePosition(position);
+                    if (!closeResult.IsSuccessful)
+                    {
+                        allSellsClosed = false;
+                        Print("Spike reversal: failed to close SELL position {0}: {1}",
+                            position.Id, closeResult.Error);
+                    }
+                }
+
+                bool sellsRemain = Positions.FindAll(BotLabel, SymbolName)
+                    .Any(p => p.TradeType == TradeType.Sell);
+
+                if (!allSellsClosed || sellsRemain)
+                {
+                    Print("Spike detected, but BUY skipped because one or more SELL positions remain open.");
+                    return;
+                }
+
+                _sellCycleActive = false;
+                _sellCyclePaused = true;
+
+                if (Account.Equity <= _dayStartEquity * (1 - MaxDailyLossPercent / 100.0))
+                {
+                    Print("Spike detected and SELL positions closed, but BUY skipped because the daily loss limit was reached.");
+                    return;
+                }
+
+                TradeType previousSide = _side;
+                _side = TradeType.Buy;
+                bool buyOpened = Open(atr);
+                _side = previousSide;
+
+                if (buyOpened)
+                    Print("Confirmed upward Boom spike: all bot SELL positions closed and one BUY opened.");
+                else
+                    Print("Confirmed upward Boom spike: SELL positions closed, but BUY order failed.");
                 return;
             }
 
