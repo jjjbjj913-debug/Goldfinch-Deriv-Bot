@@ -1,0 +1,38 @@
+name: Build Goldfinch Boom 1000 cBot
+
+on:
+  push:
+    branches: [ctrader-xauusd-cloud]
+    paths:
+      - 'ctrader/GoldfinchBoom1000/**'
+      - '.github/workflows/build-goldfinch-boom1000.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Restore
+        run: dotnet restore ctrader/GoldfinchBoom1000/GoldfinchBoom1000.csproj
+      - name: Build cBot
+        run: dotnet build ctrader/GoldfinchBoom1000/GoldfinchBoom1000.csproj --configuration Release --no-restore
+      - name: Locate compiled cBot
+        shell: bash
+        run: |
+          set -euo pipefail
+          find ctrader/GoldfinchBoom1000 -type f -name '*.algo' -print
+          test "$(find ctrader/GoldfinchBoom1000 -type f -name '*.algo' | wc -l)" -ge 1
+      - name: Upload cBot
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoldfinchBoom1000-algo
+          path: ctrader/GoldfinchBoom1000/**/*.algo
+          if-no-files-found: error
+          retention-days: 30
