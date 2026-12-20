@@ -417,7 +417,6 @@ namespace cAlgo.Robots
                 _lastCombinationsTested = tested;
                 bool isReverse = reverse == 1;
                 int direction = SignalAt(current, fast, slow, momentum, isReverse);
-                bool combinationAccepted = false;
 
                 if (direction == 0)
                 {
@@ -448,7 +447,6 @@ namespace cAlgo.Robots
                         else
                         {
                             accepted++;
-                            combinationAccepted = true;
                             _lastCandidatesAccepted = accepted;
                             Print("CANDIDATE ACCEPTED: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
                                 direction > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
