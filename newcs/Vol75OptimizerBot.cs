@@ -463,7 +463,7 @@ namespace cAlgo.Robots
                 return;
             }
 
-            var res = ExecuteMarketOrder(side, SymbolName, volume, BotLabel,
+            var res = ExecuteMarketOrder(side, SymbolName, volume, BotLabel, null, null,
                 actualRisk.ToString("F4", CultureInfo.InvariantCulture));
             if (!res.IsSuccessful) { Print("Order failed: {0}", res.Error); return; }
 
