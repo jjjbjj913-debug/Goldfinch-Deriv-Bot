@@ -413,6 +413,7 @@ namespace cAlgo.Robots
                 // One marker per combination keeps the 500-candle chart readable.
                 int arrowCandle = FindMostRecentSignal(first, current, fast, slow, momentum, isReverse);
                 string arrowName = arrowCandle >= 0 ? "GoldfinchScan_" + tested : null;
+                bool combinationAccepted = false;
 
                 if (direction == 0)
                 {
@@ -443,6 +444,7 @@ namespace cAlgo.Robots
                         else
                         {
                             accepted++;
+                            combinationAccepted = true;
                             _lastCandidatesAccepted = accepted;
                             // Accepted candidates are highlighted by their actual BUY/SELL direction.
                             if (arrowName != null)
@@ -475,7 +477,7 @@ namespace cAlgo.Robots
                 }
 
                 // Rejected combinations with a real historical signal are shown in grey.
-                if (arrowName != null && _lastCandidatesAccepted == accepted)
+                if (arrowName != null && !combinationAccepted)
                 {
                     int historicalDirection = SignalAt(arrowCandle, fast, slow, momentum, isReverse);
                     DrawCombinationArrow(arrowName, arrowCandle, historicalDirection, tested,
