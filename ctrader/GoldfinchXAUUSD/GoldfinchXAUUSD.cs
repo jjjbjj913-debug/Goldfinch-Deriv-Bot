@@ -269,8 +269,8 @@ namespace cAlgo.Robots
             if (stopPips <= 0 || takePips <= 0)
                 return;
 
-            // Execute in the same direction as the validated signal.
-            TradeType type = scan.Direction > 0 ? TradeType.Buy : TradeType.Sell;
+            // Deliberately execute opposite to the validated signal.
+            TradeType type = scan.Direction > 0 ? TradeType.Sell : TradeType.Buy;
             Print("");
             Print("========== ORDER EXECUTION ==========");
             Print("SIGNAL: {0}  |  ORDER: {1}",
