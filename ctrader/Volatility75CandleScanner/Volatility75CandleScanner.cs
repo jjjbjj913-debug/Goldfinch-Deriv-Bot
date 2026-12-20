@@ -34,19 +34,43 @@ namespace cAlgo.Robots
         [Parameter("Signal cooldown bars", Group = "Signal", DefaultValue = 3, MinValue = 0, MaxValue = 50)]
         public int CooldownBars { get; set; }
 
+        [Parameter("Risk per trade (%)", Group = "Risk", DefaultValue = 1.0, MinValue = 0.1, MaxValue = 2.0, Step = 0.1)]
+        public double RiskPercent { get; set; }
+
+        [Parameter("Stop loss (x ATR)", Group = "Risk", DefaultValue = 1.5, MinValue = 0.5, MaxValue = 5.0, Step = 0.1)]
+        public double StopLossAtr { get; set; }
+
+        [Parameter("Take profit (R multiple)", Group = "Risk", DefaultValue = 2.0, MinValue = 0.5, MaxValue = 5.0, Step = 0.1)]
+        public double RewardRiskRatio { get; set; }
+
+        [Parameter("Enable automatic trading", Group = "Trading", DefaultValue = true)]
+        public bool EnableAutoTrading { get; set; }
+
+        private const string BotLabel = "Goldfinch-V75-Auto";
         private AverageTrueRange _atr;
         private Bars _m5Bars;
         private ExponentialMovingAverage _m5Ema;
         private int _lastSignalIndex = -100000;
         private int _buySignals;
         private int _sellSignals;
+        private int _tradesOpened;
 
         protected override void OnStart()
         {
             string symbol = SymbolName.ToUpperInvariant();
-            if (!symbol.Contains("VOLATILITY 75") && !symbol.Contains("VOLATILITY_75"))
+            bool isStandardV75 = (symbol.Contains("VOLATILITY 75") || symbol.Contains("VOLATILITY_75"))
+                                 && !symbol.Contains("1S")
+                                 && !symbol.Contains("BLITZ");
+            if (!isStandardV75)
             {
-                Print("WRONG SYMBOL: attach this scanner to Volatility 75 Index. Current symbol: {0}. Stopping.", SymbolName);
+                Print("WRONG SYMBOL: This cBot is for standard Volatility 75 Index only. Current symbol: {0}. Stopping.", SymbolName);
+                Stop();
+                return;
+            }
+
+            if (TimeFrame != TimeFrame.Minute)
+            {
+                Print("WRONG TIMEFRAME: Attach this cBot to an M1 chart. Current timeframe: {0}. Stopping.", TimeFrame);
                 Stop();
                 return;
             }
@@ -56,7 +80,6 @@ namespace cAlgo.Robots
             _m5Ema = Indicators.ExponentialMovingAverage(_m5Bars.ClosePrices, TrendEmaPeriod);
 
             int first = Math.Max(AtrPeriod + CompressionBars + 2, Bars.Count - ScanLookback);
-            int scanned = 0;
             int historicalBuys = 0;
             int historicalSells = 0;
 
@@ -65,17 +88,16 @@ namespace cAlgo.Robots
                 bool buy, sell;
                 if (TryGetBreakout(i, out buy, out sell))
                 {
-                    scanned++;
                     if (buy) historicalBuys++;
                     if (sell) historicalSells++;
                 }
             }
 
-            Print("VOLATILITY 75 CANDLE SCANNER ACTIVE | Symbol: {0} | Chart timeframe: {1}", SymbolName, TimeFrame);
-            Print("Startup scan: examined up to {0} recent candles. Historical pattern candidates: {1} BUY, {2} SELL.", ScanLookback, historicalBuys, historicalSells);
-            Print("SIGNAL-ONLY MODE: no orders will be placed. Use an M1 chart for the intended entry timing.");
-            Print("Live rules: {0}-bar compression <= {1} ATR, breakout body >= {2}%, M5 EMA({3}) trend filter: {4}.",
-                CompressionBars, CompressionAtr, MinimumBodyPercent, TrendEmaPeriod, UseTrendFilter);
+            Print("VOLATILITY 75 AUTO TRADER ACTIVE | Symbol: {0} | Timeframe: {1}", SymbolName, TimeFrame);
+            Print("Startup scan: up to {0} candles. Historical candidates: {1} BUY, {2} SELL.", ScanLookback, historicalBuys, historicalSells);
+            Print("Trading: {0} | Risk: {1}% balance | SL: {2} ATR | TP: {3}R | One open position maximum.",
+                EnableAutoTrading ? "ON" : "OFF", RiskPercent, StopLossAtr, RewardRiskRatio);
+            Print("Use a demo account first. Signals are heuristic and are not guaranteed to be profitable.");
         }
 
         protected override void OnBar()
@@ -98,15 +120,78 @@ namespace cAlgo.Robots
             {
                 _lastSignalIndex = index;
                 _buySignals++;
-                Print("BUY SETUP | {0} | Close={1} | ATR={2} | M5 close={3} EMA={4} | Buy signals this run={5}",
-                    Bars.OpenTimes[index], Bars.ClosePrices[index], _atr.Result[index], m5Close, m5Ema, _buySignals);
+                Print("BUY SETUP | {0} | Close={1} | ATR={2} | M5 close={3} EMA={4}",
+                    Bars.OpenTimes[index], Bars.ClosePrices[index], _atr.Result[index], m5Close, m5Ema);
+                if (EnableAutoTrading)
+                    PlaceTrade(TradeType.Buy, index);
             }
             else if (isSell && (!UseTrendFilter || m5Close < m5Ema))
             {
                 _lastSignalIndex = index;
                 _sellSignals++;
-                Print("SELL SETUP | {0} | Close={1} | ATR={2} | M5 close={3} EMA={4} | Sell signals this run={5}",
-                    Bars.OpenTimes[index], Bars.ClosePrices[index], _atr.Result[index], m5Close, m5Ema, _sellSignals);
+                Print("SELL SETUP | {0} | Close={1} | ATR={2} | M5 close={3} EMA={4}",
+                    Bars.OpenTimes[index], Bars.ClosePrices[index], _atr.Result[index], m5Close, m5Ema);
+                if (EnableAutoTrading)
+                    PlaceTrade(TradeType.Sell, index);
+            }
+        }
+
+        private void PlaceTrade(TradeType tradeType, int signalIndex)
+        {
+            if (Positions.FindAll(BotLabel, SymbolName).Length > 0)
+            {
+                Print("TRADE SKIPPED: an existing Goldfinch V75 position is already open.");
+                return;
+            }
+
+            double atr = _atr.Result[signalIndex];
+            double stopDistance = atr * StopLossAtr;
+            if (double.IsNaN(stopDistance) || stopDistance <= 0 || Symbol.PipSize <= 0)
+            {
+                Print("TRADE SKIPPED: invalid ATR or pip size.");
+                return;
+            }
+
+            double stopLossPips = stopDistance / Symbol.PipSize;
+            double takeProfitPips = stopLossPips * RewardRiskRatio;
+            double riskAmount = Account.Balance * (RiskPercent / 100.0);
+            double volume;
+
+            try
+            {
+                volume = Symbol.VolumeForFixedRisk(riskAmount, stopLossPips, RoundingMode.Down);
+                volume = Symbol.NormalizeVolumeInUnits(volume, RoundingMode.Down);
+            }
+            catch (Exception ex)
+            {
+                Print("TRADE SKIPPED: position-size calculation failed: {0}", ex.Message);
+                return;
+            }
+
+            if (volume < Symbol.VolumeInUnitsMin)
+            {
+                Print("TRADE SKIPPED: calculated volume {0} is below broker minimum {1}. No minimum-size override was made.",
+                    volume, Symbol.VolumeInUnitsMin);
+                return;
+            }
+
+            if (volume > Symbol.VolumeInUnitsMax)
+                volume = Symbol.NormalizeVolumeInUnits(Symbol.VolumeInUnitsMax, RoundingMode.Down);
+
+            Print("ORDER REQUEST | {0} | Volume={1} units | Planned risk={2} ({3}% balance) | SL={4} pips | TP={5} pips",
+                tradeType, volume, riskAmount, RiskPercent, stopLossPips, takeProfitPips);
+
+            TradeResult result = ExecuteMarketOrder(tradeType, SymbolName, volume, BotLabel, stopLossPips, takeProfitPips);
+            if (result.IsSuccessful)
+            {
+                _tradesOpened++;
+                Print("TRADE OPENED | {0} | Position ID={1} | Entry={2} | Volume={3} | SL={4} pips | TP={5} pips | Trades this run={6}",
+                    tradeType, result.Position.Id, result.Position.EntryPrice, result.Position.VolumeInUnits,
+                    stopLossPips, takeProfitPips, _tradesOpened);
+            }
+            else
+            {
+                Print("ORDER FAILED | {0}", result.Error);
             }
         }
 
@@ -154,7 +239,8 @@ namespace cAlgo.Robots
 
         protected override void OnStop()
         {
-            Print("Scanner stopped. Live signals this run: {0} BUY, {1} SELL.", _buySignals, _sellSignals);
+            Print("Auto trader stopped. Signals: {0} BUY, {1} SELL. Trades opened: {2}.",
+                _buySignals, _sellSignals, _tradesOpened);
         }
     }
 }
