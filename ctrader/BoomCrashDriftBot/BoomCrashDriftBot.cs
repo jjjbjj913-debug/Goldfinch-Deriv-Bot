@@ -51,6 +51,9 @@ namespace cAlgo.Robots
         [Parameter("Take profit (x ATR)", Group = "Strategy", DefaultValue = 1.0, MinValue = 0.1, Step = 0.1)]
         public double TpAtrMultiple { get; set; }
 
+        [Parameter("SELL break-even trigger buffer (x ATR)", Group = "Trade Management", DefaultValue = 0.05, MinValue = 0, Step = 0.01)]
+        public double SellBreakEvenBufferAtr { get; set; }
+
         [Parameter("Stop loss (x ATR)", Group = "Strategy", DefaultValue = 8.0, MinValue = 1, Step = 0.5)]
         public double SlAtrMultiple { get; set; }
 
@@ -105,6 +108,7 @@ namespace cAlgo.Robots
 
         protected override void OnTick()
         {
+            ManageSellBreakEven();
             if (!_earlyBoomBuy) return;
 
             if (Server.Time.Date != _day)
@@ -235,6 +239,33 @@ namespace cAlgo.Robots
             {
                 Print("Could not set SL/TP, closing position for safety.");
                 ClosePosition(res.Position);
+            }
+        }
+
+        private void ManageSellBreakEven()
+        {
+            // For SELL positions, once price trades through a level just above TP,
+            // move the stop loss to the exact position entry price (break-even).
+            double atr = _atr != null && Bars.Count > AtrPeriod + 2
+                ? _atr.Result.LastValue
+                : 0;
+            if (atr <= 0 || double.IsNaN(atr)) return;
+
+            foreach (var p in Positions.FindAll(BotLabel, SymbolName))
+            {
+                if (p.TradeType != TradeType.Sell || !p.TakeProfit.HasValue) continue;
+
+                double triggerPrice = p.TakeProfit.Value + atr * SellBreakEvenBufferAtr;
+                if (Symbol.Ask > triggerPrice) continue;
+
+                // Only tighten the SELL stop; never move it farther away.
+                if (p.StopLoss.HasValue && p.StopLoss.Value <= p.EntryPrice) continue;
+
+                var result = p.ModifyStopLossPrice(p.EntryPrice);
+                if (result.IsSuccessful)
+                    Print("SELL break-even set: stop loss moved to entry {0}.", p.EntryPrice);
+                else
+                    Print("SELL break-even update failed: {0}", result.Error);
             }
         }
 
