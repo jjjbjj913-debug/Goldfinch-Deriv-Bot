@@ -54,6 +54,9 @@ namespace cAlgo.Robots
         [Parameter("SELL break-even trigger buffer (x ATR)", Group = "Trade Management", DefaultValue = 0.05, MinValue = 0, Step = 0.01)]
         public double SellBreakEvenBufferAtr { get; set; }
 
+        [Parameter("SELL cycle profit target (account currency)", Group = "Trade Management", DefaultValue = 1.0, MinValue = 0.01, Step = 0.1)]
+        public double SellCycleProfitTarget { get; set; }
+
         [Parameter("Stop loss (x ATR)", Group = "Strategy", DefaultValue = 8.0, MinValue = 1, Step = 0.5)]
         public double SlAtrMultiple { get; set; }
 
@@ -79,6 +82,10 @@ namespace cAlgo.Robots
         private TradeType _side;
         private bool _earlyBoomBuy;
         private DateTime _lastEarlyEntryBar = DateTime.MinValue;
+        private bool _sellCycleMode;
+        private bool _sellCycleActive;
+        private bool _sellCyclePaused;
+        private double _sellCycleStartEquity;
 
         protected override void OnStart()
         {
@@ -100,6 +107,11 @@ namespace cAlgo.Robots
 
             if (_earlyBoomBuy) _side = TradeType.Buy;
 
+            // On Boom, SELL-only mode runs one sell cycle after each detected upward spike.
+            _sellCycleMode = name.Contains("BOOM") && _side == TradeType.Sell && !_earlyBoomBuy;
+            _sellCycleActive = false;
+            _sellCyclePaused = _sellCycleMode;
+
             _atr = Indicators.AverageTrueRange(Bars, AtrPeriod, MovingAverageType.Simple);
             _day = Server.Time.Date;
             _dayStartEquity = Account.Equity;
@@ -108,6 +120,33 @@ namespace cAlgo.Robots
 
         protected override void OnTick()
         {
+            if (_sellCycleMode && _sellCycleActive && !_sellCyclePaused)
+            {
+                double cycleProfit = Account.Equity - _sellCycleStartEquity;
+                if (cycleProfit >= SellCycleProfitTarget)
+                {
+                    bool allClosed = true;
+                    foreach (var position in Positions.FindAll(BotLabel, SymbolName))
+                    {
+                        var close = ClosePosition(position);
+                        if (!close.IsSuccessful)
+                        {
+                            allClosed = false;
+                            Print("SELL cycle target reached, but closing a position failed: {0}", close.Error);
+                        }
+                    }
+
+                    if (allClosed && Positions.FindAll(BotLabel, SymbolName).Length == 0)
+                    {
+                        _sellCycleActive = false;
+                        _sellCyclePaused = true;
+                        Print("SELL cycle target reached: {0} {1}. All bot SELL positions closed; waiting for the next upward spike.",
+                            cycleProfit, Account.Asset.Name);
+                    }
+                    return;
+                }
+            }
+
             ManageSellBreakEven();
             if (!_earlyBoomBuy) return;
 
@@ -192,11 +231,26 @@ namespace cAlgo.Robots
             if (double.IsNaN(atr) || atr <= 0) return;
 
             double range = Bars.HighPrices[last] - Bars.LowPrices[last];
-            if (range >= atr * SpikeAtrMultiple)
+            bool spikeCandle = range >= atr * SpikeAtrMultiple;
+
+            if (_sellCycleMode && spikeCandle && Bars.ClosePrices[last] > Bars.OpenPrices[last])
+            {
+                _sellCycleStartEquity = Account.Equity;
+                _sellCycleActive = true;
+                _sellCyclePaused = false;
+                _cooldown = CooldownBars;
+                Print("New upward Boom spike detected. SELL cycle armed; target is {0} {1}.",
+                    SellCycleProfitTarget, Account.Asset.Name);
+                return;
+            }
+
+            if (spikeCandle)
             {
                 _cooldown = CooldownBars;
                 return;
             }
+
+            if (_sellCycleMode && (!_sellCycleActive || _sellCyclePaused)) return;
             if (_cooldown > 0) { _cooldown--; return; }
 
             if (Account.Equity <= _dayStartEquity * (1 - MaxDailyLossPercent / 100.0)) return;
