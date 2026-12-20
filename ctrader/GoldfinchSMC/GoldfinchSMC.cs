@@ -340,3 +340,4 @@ namespace cAlgo.Robots
         }
     }
 }
+// Build trigger: SMC source committed for dedicated CI compilation.
