@@ -409,12 +409,10 @@ namespace cAlgo.Robots
                 _lastCombinationsTested = tested;
                 bool isReverse = reverse == 1;
                 int direction = SignalAt(current, fast, slow, momentum, isReverse);
-                string arrowName = null;
-                if (direction != 0)
-                {
-                    arrowName = "GoldfinchScan_" + tested;
-                    DrawCombinationArrow(arrowName, current, direction, tested, AtrAt(Bars, current, AtrPeriod), Color.Gray);
-                }
+                // Find the most recent historical candle on which this combination produced a signal.
+                // One marker per combination keeps the 500-candle chart readable.
+                int arrowCandle = FindMostRecentSignal(first, current, fast, slow, momentum, isReverse);
+                string arrowName = arrowCandle >= 0 ? "GoldfinchScan_" + tested : null;
 
                 if (direction == 0)
                 {
@@ -448,7 +446,9 @@ namespace cAlgo.Robots
                             _lastCandidatesAccepted = accepted;
                             // Accepted candidates are highlighted by their actual BUY/SELL direction.
                             if (arrowName != null)
-                                DrawCombinationArrow(arrowName, current, direction, tested, AtrAt(Bars, current, AtrPeriod), direction > 0 ? Color.Green : Color.Red);
+                                DrawCombinationArrow(arrowName, arrowCandle, SignalAt(arrowCandle, fast, slow, momentum, isReverse),
+                                    tested, AtrAt(Bars, arrowCandle, AtrPeriod),
+                                    SignalAt(arrowCandle, fast, slow, momentum, isReverse) > 0 ? Color.Green : Color.Red);
                             Print("CANDIDATE ACCEPTED: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
                                 direction > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
                                 fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
@@ -472,6 +472,14 @@ namespace cAlgo.Robots
                             }
                         }
                     }
+                }
+
+                // Rejected combinations with a real historical signal are shown in grey.
+                if (arrowName != null && _lastCandidatesAccepted == accepted)
+                {
+                    int historicalDirection = SignalAt(arrowCandle, fast, slow, momentum, isReverse);
+                    DrawCombinationArrow(arrowName, arrowCandle, historicalDirection, tested,
+                        AtrAt(Bars, arrowCandle, AtrPeriod), Color.Gray);
                 }
 
                 _lastCandidatesRejected = tested - accepted;
@@ -551,6 +559,16 @@ namespace cAlgo.Robots
                 selected.Direction > 0 ? "BUY" : "SELL", selected.Fast, selected.Slow,
                 selected.Momentum, selected.Reverse, result.VoteShare, result.Score);
             return result;
+        }
+
+        private int FindMostRecentSignal(int first, int current, int fast, int slow, int momentum, bool reverse)
+        {
+            for (int i = current; i >= first; i--)
+            {
+                if (SignalAt(i, fast, slow, momentum, reverse) != 0)
+                    return i;
+            }
+            return -1;
         }
 
         private void ClearScanChartArrows()
