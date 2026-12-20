@@ -39,6 +39,15 @@ namespace cAlgo.Robots
         [Parameter("Breakout buffer (x ATR)", Group = "Early Boom BUY", DefaultValue = 0.05, MinValue = 0, Step = 0.01)]
         public double BreakoutBufferAtr { get; set; }
 
+        [Parameter("Show spike detection arrows", Group = "Spike Detection", DefaultValue = true)]
+        public bool ShowSpikeDetectionArrows { get; set; }
+
+        [Parameter("Early warning threshold (x ATR)", Group = "Spike Detection", DefaultValue = 0.8, MinValue = 0.2, MaxValue = 3, Step = 0.1)]
+        public double EarlyWarningAtrMultiple { get; set; }
+
+        [Parameter("Early warning bullish body (% range)", Group = "Spike Detection", DefaultValue = 60, MinValue = 30, MaxValue = 95)]
+        public double EarlyWarningBodyPercent { get; set; }
+
         [Parameter("ATR Period", Group = "Strategy", DefaultValue = 14, MinValue = 2)]
         public int AtrPeriod { get; set; }
 
@@ -86,6 +95,7 @@ namespace cAlgo.Robots
         private bool _sellCycleActive;
         private bool _sellCyclePaused;
         private double _sellCycleStartEquity;
+        private DateTime _lastPreSpikeWarningBar = DateTime.MinValue;
 
         protected override void OnStart()
         {
@@ -148,6 +158,7 @@ namespace cAlgo.Robots
             }
 
             ManageSellBreakEven();
+            if (_sellCycleMode) CheckEarlySpikeWarning();
             if (!_earlyBoomBuy) return;
 
             if (Server.Time.Date != _day)
@@ -233,6 +244,16 @@ namespace cAlgo.Robots
             double range = Bars.HighPrices[last] - Bars.LowPrices[last];
             bool spikeCandle = range >= atr * SpikeAtrMultiple;
 
+            if (spikeCandle && Bars.ClosePrices[last] > Bars.OpenPrices[last] && ShowSpikeDetectionArrows)
+            {
+                Chart.DrawIcon("CONFIRMED_SPIKE_" + Bars.OpenTimes[last].Ticks,
+                    ChartIconType.DownArrow, Bars.OpenTimes[last],
+                    Bars.HighPrices[last] + Symbol.PipSize * 3, Color.Red);
+                Chart.DrawText("SPIKE_CONFIRMED_" + Bars.OpenTimes[last].Ticks,
+                    "SPIKE CONFIRMED", Bars.OpenTimes[last],
+                    Bars.HighPrices[last] + Symbol.PipSize * 8, Color.Red);
+            }
+
             if (_sellCycleMode && spikeCandle && Bars.ClosePrices[last] > Bars.OpenPrices[last])
             {
                 _sellCycleStartEquity = Account.Equity;
@@ -265,6 +286,35 @@ namespace cAlgo.Robots
                 OpenSellBatch(atr);
             else
                 Open(atr);
+        }
+
+        // Visual-only warning: detects an expanding bullish candle before the full ATR spike threshold.
+        // It does NOT open trades. The SELL cycle still arms only after a closed, confirmed upward spike.
+        private void CheckEarlySpikeWarning()
+        {
+            if (!ShowSpikeDetectionArrows || Bars.Count < AtrPeriod + 3) return;
+
+            int current = Bars.Count - 1;
+            int lastClosed = current - 1;
+            double atr = _atr.Result[lastClosed];
+            if (double.IsNaN(atr) || atr <= 0) return;
+
+            DateTime barTime = Bars.OpenTimes[current];
+            if (_lastPreSpikeWarningBar == barTime) return;
+
+            double range = Bars.HighPrices[current] - Bars.LowPrices[current];
+            if (range < atr * EarlyWarningAtrMultiple || range <= 0) return;
+
+            double body = Symbol.Bid - Bars.OpenPrices[current];
+            if (body <= 0 || body / range * 100.0 < EarlyWarningBodyPercent) return;
+
+            // Keep the warning on the chart only; wait for OnBar's confirmed spike logic before trading.
+            _lastPreSpikeWarningBar = barTime;
+            Chart.DrawIcon("PRE_SPIKE_" + barTime.Ticks, ChartIconType.UpArrow,
+                barTime, Bars.LowPrices[current] - Symbol.PipSize * 3, Color.DodgerBlue);
+            Chart.DrawText("PRE_SPIKE_TEXT_" + barTime.Ticks, "EARLY SPIKE WARNING",
+                barTime, Bars.LowPrices[current] - Symbol.PipSize * 10, Color.DodgerBlue);
+            Print("Early upward spike warning on {0}. Visual warning only; waiting for candle-close confirmation.", barTime);
         }
 
         private void OpenSellBatch(double atr)
