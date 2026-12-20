@@ -34,6 +34,15 @@ namespace cAlgo.Robots
         [Parameter("Take profit (ATR)", DefaultValue = 1.0, MinValue = 0.5, MaxValue = 2.0, Step = 0.1)]
         public double TargetAtr { get; set; }
 
+        [Parameter("Gann swing confirmation bars", DefaultValue = 3, MinValue = 2, MaxValue = 10)]
+        public int GannPivotStrength { get; set; }
+
+        [Parameter("Gann 1x1 angle: bars per ATR", DefaultValue = 10, MinValue = 2, MaxValue = 50)]
+        public int GannBarsPerAtr { get; set; }
+
+        [Parameter("Gann pivot search lookback", DefaultValue = 120, MinValue = 40, MaxValue = 400)]
+        public int GannLookback { get; set; }
+
 
         private Bars _hourBars;
         private Bars _fiveMinuteBars;
@@ -82,7 +91,7 @@ namespace cAlgo.Robots
             Print("          GOLDFINCH INITIALIZED");
             Print("SYMBOL: {0}  |  DEMO ONLY  |  ENABLED: {1}", SymbolName, EnableTrading);
             Print("=======================================");
-            Print("Strategy: scans up to {0} recent {1} candles; optimizer uses fit/validation/blind holdout, H1 and completed M5 trend filters, plus M1 momentum confirmation.",
+            Print("Strategy: ATR-normalized Gann 1x1 angle breakout from the latest confirmed swing; H1 and completed M5 trend filters plus M1 momentum confirmation.",
                 HistoryWindow, TimeFrame, MaxCombinationsPerScan);
             Print("Execution: {0} order(s) per signal, max {1} open position(s); no post-trade countdown.",
                 OrdersPerSignal, MaxOpenPositions);
@@ -243,7 +252,7 @@ namespace cAlgo.Robots
                 return;
             }
 
-            Print("SIGNAL: {0} | vote={1:P0} | score={2:F3}R | ATR={3:F2} | regime={4:F2}",
+            Print("GANN SIGNAL: {0} | angle-break confidence={1:P0} | distance={2:F3} ATR | ATR={3:F2} | regime={4:F2}",
                 scan.Direction > 0 ? "BUY" : "SELL", scan.VoteShare, scan.Score, atr, regime);
 
             if (!EnableTrading)
@@ -379,170 +388,119 @@ namespace cAlgo.Robots
         private ScanResult Scan(int current)
         {
             _scanInProgress = true;
-            _closePrefix = new double[Bars.Count + 1];
-            for (int p = 0; p < Bars.Count; p++)
-                _closePrefix[p + 1] = _closePrefix[p] + Bars.ClosePrices[p];
-            _lastCombinationsTested = 0;
+            _lastCombinationsTested = 1;
             _lastCandidatesAccepted = 0;
-            _lastCandidatesRejected = 0;
+            _lastCandidatesRejected = 1;
             _lastRejectedNoSignal = 0;
             _lastRejectedInsufficient = 0;
             _lastRejectedPerformance = 0;
-            _lastSignal = "SCANNING";
-            int first = Math.Max(110, current - HistoryWindow + 1);
-            int usable = current - first - Horizon - 2;
-            if (usable < 80)
+            _lastSignal = "GANN SCANNING";
+
+            int strength = GannPivotStrength;
+            int first = Math.Max(110, current - GannLookback);
+            int lastPivot = current - strength;
+            if (lastPivot - first < strength * 2 + 5 || current < 2)
             {
                 _scanInProgress = false;
                 _lastSignal = "INSUFFICIENT HISTORY";
+                _lastRejectedInsufficient = 1;
                 return null;
             }
-            _lastCandlesScanned = current - first + 1;
 
-            int fitEnd = first + (int)(usable * 0.60);
-            int validationEnd = first + (int)(usable * 0.80);
-            double buyWeight = 0, sellWeight = 0;
-            Candidate bestBuy = null, bestSell = null;
-            int accepted = 0, tested = 0;
-            int rejectedNoSignal = 0, rejectedInsufficient = 0, rejectedPerformance = 0;
-            DateTime lastHeartbeatLog = DateTime.UtcNow;
-
-            // 19 fast periods x 40 slow periods x 20 momentum periods x 2 directions = 30,400 candidates.
-            // A configurable cap keeps optimization bounded on cTrader Cloud.
-            for (int fast = 2; fast <= 20 && tested < MaxCombinationsPerScan; fast++)
-            for (int slow = 22; slow <= 100 && tested < MaxCombinationsPerScan; slow += 2)
-            for (int momentum = 1; momentum <= 20 && tested < MaxCombinationsPerScan; momentum++)
-            for (int reverse = 0; reverse <= 1 && tested < MaxCombinationsPerScan; reverse++)
+            int pivotIndex = -1;
+            int pivotDirection = 0; // +1 = swing low / rising angle, -1 = swing high / falling angle
+            for (int i = lastPivot; i >= first + strength; i--)
             {
-                tested++;
-                _lastCombinationsTested = tested;
-                bool isReverse = reverse == 1;
-                int direction = SignalAt(current, fast, slow, momentum, isReverse);
-
-                if (direction == 0)
+                bool swingLow = true;
+                bool swingHigh = true;
+                double low = Bars.LowPrices[i];
+                double high = Bars.HighPrices[i];
+                for (int k = 1; k <= strength; k++)
                 {
-                    rejectedNoSignal++;
-                }
-                else
-                {
-                    Metrics fit = Evaluate(first, fitEnd - Horizon, fast, slow, momentum, isReverse);
-                    Metrics validation = Evaluate(fitEnd + 1, validationEnd - Horizon, fast, slow, momentum, isReverse);
-                    Metrics blind = Evaluate(validationEnd + 1, current - Horizon - 1, fast, slow, momentum, isReverse);
-
-                    if (fit.Count < 12 || validation.Count < 6 || blind.Count < 5)
-                    {
-                        rejectedInsufficient++;
-                    }
-                    else if (fit.Expectancy <= 0.03 || validation.Expectancy <= 0.03 || blind.Expectancy <= 0.03 ||
-                             fit.WinRate < 0.55 || validation.WinRate < 0.55 || blind.WinRate < 0.55)
-                    {
-                        rejectedPerformance++;
-                    }
-                    else
-                    {
-                        double score = Math.Min(fit.Expectancy, Math.Min(validation.Expectancy, blind.Expectancy));
-                        if (score <= 0)
-                        {
-                            rejectedPerformance++;
-                        }
-                        else
-                        {
-                            accepted++;
-                            _lastCandidatesAccepted = accepted;
-                            Print("CANDIDATE ACCEPTED: {0} fast={1} slow={2} momentum={3} reverse={4} | fit={5:F3}R/{6:P0} | validation={7:F3}R/{8:P0} | blind={9:F3}R/{10:P0} | score={11:F3}R.",
-                                direction > 0 ? "BUY" : "SELL", fast, slow, momentum, isReverse,
-                                fit.Expectancy, fit.WinRate, validation.Expectancy, validation.WinRate,
-                                blind.Expectancy, blind.WinRate, score);
-
-                            Candidate candidate = new Candidate
-                            {
-                                Fast = fast, Slow = slow, Momentum = momentum, Reverse = isReverse,
-                                Direction = direction, Score = score
-                            };
-
-                            if (direction > 0)
-                            {
-                                buyWeight += score;
-                                if (bestBuy == null || score > bestBuy.Score) bestBuy = candidate;
-                            }
-                            else
-                            {
-                                sellWeight += score;
-                                if (bestSell == null || score > bestSell.Score) bestSell = candidate;
-                            }
-                        }
-                    }
+                    if (low > Bars.LowPrices[i - k] || low > Bars.LowPrices[i + k])
+                        swingLow = false;
+                    if (high < Bars.HighPrices[i - k] || high < Bars.HighPrices[i + k])
+                        swingHigh = false;
+                    if (!swingLow && !swingHigh)
+                        break;
                 }
 
-                _lastCandidatesRejected = tested - accepted;
-                _lastRejectedNoSignal = rejectedNoSignal;
-                _lastRejectedInsufficient = rejectedInsufficient;
-                _lastRejectedPerformance = rejectedPerformance;
-
-                if ((DateTime.UtcNow - lastHeartbeatLog).TotalSeconds >= 5.0)
+                if (swingLow || swingHigh)
                 {
-                    Print("SCAN HEARTBEAT | candles scanned={0}/{1} | combinations tested={2}/{3} | accepted={4} | rejected={5} (no signal={6}, insufficient samples={7}, weak/out-of-sample={8}) | BUY weight={9:F3} | SELL weight={10:F3}.",
-                        _lastCandlesScanned, HistoryWindow, tested, MaxCombinationsPerScan,
-                        accepted, tested - accepted, rejectedNoSignal, rejectedInsufficient,
-                        rejectedPerformance, buyWeight, sellWeight);
-                    lastHeartbeatLog = DateTime.UtcNow;
+                    pivotIndex = i;
+                    // If an outside candle qualifies as both, use the more recent close-side break only once below.
+                    pivotDirection = swingLow && swingHigh
+                        ? (Bars.ClosePrices[i] >= (Bars.HighPrices[i] + Bars.LowPrices[i]) / 2.0 ? 1 : -1)
+                        : swingLow ? 1 : -1;
+                    break;
                 }
-
             }
 
-            _lastCombinationsTested = tested;
-            _lastCandidatesAccepted = accepted;
-            _lastCandidatesRejected = tested - accepted;
-            _lastRejectedNoSignal = rejectedNoSignal;
-            _lastRejectedInsufficient = rejectedInsufficient;
-            _lastRejectedPerformance = rejectedPerformance;
+            if (pivotIndex < 0)
+            {
+                _scanInProgress = false;
+                _lastSignal = "NO CONFIRMED GANN PIVOT";
+                _lastRejectedNoSignal = 1;
+                _lastScanCompleted = Server.Time;
+                return new ScanResult { CandlesScanned = current - first + 1 };
+            }
+
+            double pivotAtr = AtrAt(Bars, pivotIndex, AtrPeriod);
+            if (pivotAtr <= 0)
+            {
+                _scanInProgress = false;
+                _lastSignal = "INVALID PIVOT ATR";
+                _lastRejectedInsufficient = 1;
+                return null;
+            }
+
+            // An ATR-normalized Gann 1x1 approximation: one ATR of price movement
+            // for every GannBarsPerAtr completed candles from the confirmed pivot.
+            double slopePerBar = pivotAtr / GannBarsPerAtr;
+            int elapsed = current - pivotIndex;
+            int previousElapsed = elapsed - 1;
+            double angleNow = pivotDirection > 0
+                ? Bars.LowPrices[pivotIndex] + slopePerBar * elapsed
+                : Bars.HighPrices[pivotIndex] - slopePerBar * elapsed;
+            double anglePrevious = pivotDirection > 0
+                ? Bars.LowPrices[pivotIndex] + slopePerBar * previousElapsed
+                : Bars.HighPrices[pivotIndex] - slopePerBar * previousElapsed;
+
+            double closeNow = Bars.ClosePrices[current];
+            double closePrevious = Bars.ClosePrices[current - 1];
+            bool crossed = pivotDirection > 0
+                ? closePrevious <= anglePrevious && closeNow > angleNow
+                : closePrevious >= anglePrevious && closeNow < angleNow;
+
             _scanInProgress = false;
             _lastScanCompleted = Server.Time;
+            _lastCandlesScanned = current - first + 1;
+            _lastCandidatesAccepted = crossed ? 1 : 0;
+            _lastCandidatesRejected = crossed ? 0 : 1;
+            _lastRejectedNoSignal = crossed ? 0 : 1;
 
-            Print("OPTIMIZER COMPLETE: tested={0} | accepted={1} | rejected={2} (no signal={3}, insufficient samples={4}, weak/out-of-sample={5}).",
-                tested, accepted, tested - accepted, rejectedNoSignal, rejectedInsufficient, rejectedPerformance);
-
-            double total = buyWeight + sellWeight;
             ScanResult result = new ScanResult
             {
-                CandlesScanned = current - first + 1,
-                ValidatedCandidates = accepted,
-                BuyWeight = buyWeight,
-                SellWeight = sellWeight
+                CandlesScanned = _lastCandlesScanned,
+                ValidatedCandidates = crossed ? 1 : 0,
+                Direction = crossed ? pivotDirection : 0,
+                VoteShare = crossed ? 1.0 : 0.0,
+                Score = Math.Abs(closeNow - angleNow) / pivotAtr,
+                BuyWeight = pivotDirection > 0 && crossed ? 1.0 : 0.0,
+                SellWeight = pivotDirection < 0 && crossed ? 1.0 : 0.0
             };
 
-            if (total <= 0)
-            {
-                _lastSignal = "NONE - NO CANDIDATE PASSED";
-                Print("DIRECTION RESULT: NONE | no candidate passed all three evaluation windows.");
-                return result;
-            }
+            _lastSignal = crossed
+                ? (pivotDirection > 0 ? "GANN BUY" : "GANN SELL")
+                : (pivotDirection > 0 ? "WAITING ABOVE RISING 1X1" : "WAITING BELOW FALLING 1X1");
 
-            double buyShare = buyWeight / total;
-            double sellShare = sellWeight / total;
-            Candidate selected = null;
-            if (buyShare >= MinVote && bestBuy != null)
-                selected = bestBuy;
-            else if (sellShare >= MinVote && bestSell != null)
-                selected = bestSell;
-
-            Print("DIRECTION RANKING: BUY={0:P1} (weight {1:F3}) | SELL={2:P1} (weight {3:F3}) | threshold={4:P0}.",
-                buyShare, buyWeight, sellShare, sellWeight, MinVote);
-
-            if (selected == null)
-            {
-                _lastSignal = "NONE - CONSENSUS NOT REACHED";
-                Print("DIRECTION RESULT: NONE | neither side reached the required consensus.");
-                return result;
-            }
-
-            result.Direction = selected.Direction;
-            _lastSignal = selected.Direction > 0 ? "BUY" : "SELL";
-            result.VoteShare = selected.Direction > 0 ? buyShare : sellShare;
-            result.Score = selected.Score;
-            Print("BEST SIGNAL: {0} | fast={1} slow={2} momentum={3} reverse={4} | vote={5:P1} | score={6:F3}R.",
-                selected.Direction > 0 ? "BUY" : "SELL", selected.Fast, selected.Slow,
-                selected.Momentum, selected.Reverse, result.VoteShare, result.Score);
+            Print("GANN ANGLE: pivot={0} at index={1} | pivot price={2} | ATR={3:F2} | slope={4:F4}/bar | angle={5} | current close={6} | line={7}.",
+                pivotDirection > 0 ? "SWING LOW" : "SWING HIGH", pivotIndex,
+                pivotDirection > 0 ? Bars.LowPrices[pivotIndex] : Bars.HighPrices[pivotIndex],
+                pivotAtr, slopePerBar, pivotDirection > 0 ? "RISING 1X1" : "FALLING 1X1",
+                closeNow, angleNow);
+            Print("GANN RESULT: {0} | crossed={1} | pivot age={2} candles | confirmed with {3} bars.",
+                _lastSignal, crossed, elapsed, strength);
             return result;
         }
 
