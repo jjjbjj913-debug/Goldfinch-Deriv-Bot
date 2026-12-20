@@ -139,6 +139,13 @@ namespace cAlgo.Robots
             _dayStartEquity = Account.Equity;
             Print("Trading {0} on {1}. Boom mode: {2}", _side, SymbolName, BoomMode);
 
+            // Persistent diagnostic independent of candle conditions or trade entries.
+            Chart.DrawStaticText("BOOMCRASHDRIFTBOT_STATUS",
+                "BOOMCRASHDRIFTBOT ACTIVE\\n" + SymbolName + " | " + TimeFrame +
+                "\\nMode: " + (_earlyBoomBuy ? "EARLY BOOM BUY" : BoomMode.ToString()) +
+                "\\nChart visuals: ENABLED",
+                VerticalAlignment.Top, HorizontalAlignment.Left, Color.Lime);
+
             // Seed visible chart diagnostics immediately when the bot starts.
             if (Bars.Count >= AtrPeriod + 5 && ShowSpikeWatchZone &&
                 name.Contains("BOOM"))
