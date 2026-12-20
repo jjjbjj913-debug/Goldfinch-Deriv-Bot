@@ -1,0 +1,32 @@
+name: Build Vol75TrendBot cTrader cBot
+on:
+  push:
+    branches: [compile-boomcrashdriftbot]
+    paths:
+      - 'newcs/**'
+      - '.github/workflows/build-newcs.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Restore
+        run: dotnet restore newcs/Vol75TrendBot.csproj
+      - name: Build
+        run: dotnet build newcs/Vol75TrendBot.csproj --configuration Release --no-restore
+      - name: Verify compiled cBot
+        run: |
+          find newcs -type f -name '*.algo' -print
+          test "$(find newcs -type f -name '*.algo' | wc -l)" -ge 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vol75TrendBot-algo
+          path: newcs/**/*.algo
+          if-no-files-found: error
+          retention-days: 30
