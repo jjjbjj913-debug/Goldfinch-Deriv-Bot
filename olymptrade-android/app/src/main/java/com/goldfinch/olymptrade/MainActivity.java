@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private ScrollView pageScroll;
     private WebView web;
     private String current = "Home";
-    private TextView accountStatusView, balanceView, balanceHintView;
+    private TextView accountStatusView, balanceView, balanceHintView, chartReadoutView;
     private SharedPreferences prefs;
     private EditText stakeInput, noteInput, marketInput, directionInput, lossLimitInput;
     private static final String PREFS = "goldfinch_local";
@@ -326,15 +326,29 @@ public class MainActivity extends Activity {
     }
 
     private void signals() {
-        heading("Signals & scanner", "Market analysis workspace");
+        heading("Signals & scanner", "Olymp Trade dashboard chart inspection");
+
+        LinearLayout reader = card();
+        reader.addView(label("DASHBOARD CHART READER", 10, MUTED, true));
+        gap(reader, 8);
+        reader.addView(label("Reads only chart labels and accessibility text exposed by the visible Olymp Trade page. It does not inspect cookies, hidden app state, private network messages, or account credentials.", 12, MUTED, false));
+        gap(reader, 10);
+        reader.addView(action("Inspect visible chart data", GREEN, () -> inspectVisibleChart()));
+        gap(reader, 8);
+        chartReadoutView = label("No chart inspection yet. Open a market in the Trade tab, then return here and inspect it.", 12, TEXT, false);
+        chartReadoutView.setTextIsSelectable(true);
+        reader.addView(chartReadoutView);
+        gap(content, 12);
+        content.addView(reader);
+
         LinearLayout status = card();
-        status.addView(label("MARKET DATA CONNECTION", 10, MUTED, true));
+        status.addView(label("SCANNER STATUS", 10, MUTED, true));
         gap(status, 8);
-        status.addView(label("Not connected", 18, AMBER, true));
+        status.addView(label("Waiting for verifiable candle values", 17, AMBER, true));
         gap(status, 6);
-        status.addView(label("A live scanner needs an approved market-data feed. This build does not invent prices or BUY / SELL calls.", 12, MUTED, false));
+        status.addView(label("A graphical canvas may expose no OHLC values to Android. Until exact candle values and market symbols are available, Goldfinch will not invent BUY / SELL signals or claim to scan every market.", 12, MUTED, false));
         gap(status, 8);
-        status.addView(action("Open Olymp Trade market", GREEN, () -> showPage("Trade")));
+        status.addView(action("Open Olymp Trade dashboard", GREEN, () -> showPage("Trade")));
         gap(content, 12);
         content.addView(status);
 
@@ -367,16 +381,49 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Signal idea saved", Toast.LENGTH_SHORT).show();
         }));
         gap(record, 6);
-        record.addView(label("Ideas are notes, not generated predictions or broker orders.", 11, MUTED, false));
+        record.addView(label("Saved ideas are notes, not generated predictions or broker orders.", 11, MUTED, false));
         gap(content, 12);
         content.addView(record);
+    }
 
-        LinearLayout rules = card();
-        rules.addView(label("SIGNAL QUALITY CHECKLIST", 10, MUTED, true));
-        gap(rules, 8);
-        rules.addView(label("• Confirm the current market and payout\n• Check trend and recent price action\n• Avoid major news and low-liquidity periods\n• Define stake and maximum loss before entry", 12, TEXT, false));
-        gap(content, 12);
-        content.addView(rules);
+    // Inspects rendered, visible chart labels only. No private APIs or hidden page state.
+    private void inspectVisibleChart() {
+        if (web == null) {
+            if (chartReadoutView != null) chartReadoutView.setText("Open the Trade tab and load Olymp Trade first.");
+            return;
+        }
+        String script = "(function(){"
+            + "var nodes=[].slice.call(document.querySelectorAll('[aria-label],[title],[role=img],canvas,svg'));"
+            + "var out=[];"
+            + "nodes.forEach(function(e){"
+            + "var r=e.getBoundingClientRect();"
+            + "if(r.width<2||r.height<2||r.bottom<0||r.right<0||r.top>innerHeight||r.left>innerWidth)return;"
+            + "var s=((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.getAttribute('role')||'')).trim();"
+            + "if(e.tagName==='CANVAS')s+=' [canvas chart; pixels only]';"
+            + "if(e.tagName==='SVG'&&!s)s='[visible SVG chart element]';"
+            + "if(s&&out.indexOf(s)<0)out.push(s);"
+            + "});"
+            + "return JSON.stringify(out.slice(0,80));"
+            + "})()";
+        web.evaluateJavascript(script, raw -> {
+            try {
+                String json = new JSONArray("[" + raw + "]").getString(0);
+                JSONArray items = new JSONArray(json);
+                StringBuilder result = new StringBuilder();
+                result.append("Visible chart-related labels found: ").append(items.length()).append("\n\n");
+                for (int i = 0; i < items.length(); i++) {
+                    result.append("• ").append(items.getString(i)).append("\n");
+                }
+                if (items.length() == 0) {
+                    result.append("No accessible chart labels found. The chart may be rendered only as pixels.");
+                } else {
+                    result.append("\nThis is a diagnostic only. Labels are not candle OHLC data unless they explicitly contain numeric open, high, low and close values.");
+                }
+                if (chartReadoutView != null) chartReadoutView.setText(result.toString());
+            } catch (Exception e) {
+                if (chartReadoutView != null) chartReadoutView.setText("Could not read visible chart labels from this page.");
+            }
+        });
     }
 
     private void activity() {
