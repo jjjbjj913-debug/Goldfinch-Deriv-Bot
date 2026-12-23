@@ -1,0 +1,1 @@
+Trigger rebuild for redesigned navigation UI. Automatic order execution remains disabled pending verified supported integration.
