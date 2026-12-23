@@ -1,4 +1,5 @@
 name: Build Olymp Trade Android companion
+# Rebuild after Android source compilation fix
 
 on:
   push:
