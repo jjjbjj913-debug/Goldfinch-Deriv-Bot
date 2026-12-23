@@ -177,13 +177,13 @@ public class MainActivity extends Activity {
         heading("Trade workspace", "Sign in here; your session stays on this phone");
         LinearLayout controls = card();
         controls.addView(label("OLYMP TRADE", 11, MUTED, true));
-        gap(8);
+        gap(controls, 8);
         controls.addView(action("Open / reload Olymp Trade", GREEN, () -> {
             if (web != null) web.loadUrl("https://olymptrade.com/");
         }));
-        gap(8);
+        gap(controls, 8);
         controls.addView(label("Order mode: Fixed Time (UP / DOWN)", 13, TEXT, true));
-        gap(6);
+        gap(controls, 6);
         controls.addView(label("Execution: Not connected • Live orders disabled", 12, AMBER, false));
         gap(content, 12);
         content.addView(controls);
@@ -241,11 +241,11 @@ public class MainActivity extends Activity {
 
         LinearLayout links = card();
         links.addView(label("CONNECTED SERVICES", 11, MUTED, true));
-        gap(10);
+        gap(links, 10);
         links.addView(action("Open Goldfinch Telegram", GREEN, () -> openUrl("https://t.me/Goldflinch_bot")));
-        gap(8);
+        gap(links, 8);
         links.addView(action("Open Olymp Trade website", Color.rgb(91, 177, 255), () -> openUrl("https://olymptrade.com/")));
-        gap(8);
+        gap(links, 8);
         links.addView(label("ChatGPT authorization / MCP connection: planned for a later update.", 12, MUTED, false));
         content.addView(links);
     }
