@@ -250,8 +250,14 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (accountStatusView != null) accountStatusView.setText("Demo account detected");
-                int start = Math.max(0, demoAt - 80);
-                int end = Math.min(pageText.length(), demoAt + 220);
+                int balanceAt = lower.indexOf("balance");
+                if (balanceAt < 0 || Math.abs(balanceAt - demoAt) > 500) {
+                    if (balanceView != null) balanceView.setText("Unavailable");
+                    if (balanceHintView != null) balanceHintView.setText("Demo account found, but the page did not expose a nearby balance label.");
+                    return;
+                }
+                int start = Math.max(0, balanceAt - 40);
+                int end = Math.min(pageText.length(), balanceAt + 100);
                 String nearby = pageText.substring(start, end);
                 Pattern money = Pattern.compile("(?i)(?:USD|KES|EUR|GBP|KSh|[$€£])?\\s*\\d[\\d,]*(?:\\.\\d{1,2})");
                 Matcher m = money.matcher(nearby);
