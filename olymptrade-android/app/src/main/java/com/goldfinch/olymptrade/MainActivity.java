@@ -251,7 +251,7 @@ public class MainActivity extends Activity {
                 }
                 if (accountStatusView != null) accountStatusView.setText("Demo account detected");
                 int balanceAt = lower.indexOf("balance");
-                if (balanceAt < 0 || Math.abs(balanceAt - demoAt) > 500) {
+                if (balanceAt < 0) {
                     if (balanceView != null) balanceView.setText("Unavailable");
                     if (balanceHintView != null) balanceHintView.setText("Demo account found, but the page did not expose a nearby balance label.");
                     return;
