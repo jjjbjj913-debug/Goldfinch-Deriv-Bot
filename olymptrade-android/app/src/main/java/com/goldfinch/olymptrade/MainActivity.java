@@ -2,6 +2,11 @@ package com.goldfinch.olymptrade;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import org.json.JSONArray;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -30,6 +35,14 @@ public class MainActivity extends Activity {
     private LinearLayout root, content, nav;
     private WebView web;
     private String current = "Home";
+    private TextView accountStatusView, balanceView, balanceHintView;
+    private final Handler balanceHandler = new Handler(Looper.getMainLooper());
+    private final Runnable balancePoll = new Runnable() {
+        @Override public void run() {
+            readVisibleAccountBalance();
+            balanceHandler.postDelayed(this, 5000);
+        }
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -146,11 +159,23 @@ public class MainActivity extends Activity {
         LinearLayout status = card();
         status.addView(label("CONNECTION", 10, MUTED, true));
         gap(status, 7);
-        status.addView(label("Browser not connected", 18, TEXT, true));
+        accountStatusView = label("Waiting for Olymp Trade account", 18, TEXT, true);
+        status.addView(accountStatusView);
         gap(status, 5);
-        status.addView(label("Open Trade to sign in to Olymp Trade. Your login remains on this device.", 12, MUTED, false));
+        status.addView(label("Sign in through the Trade tab. Account checks happen locally on this phone.", 12, MUTED, false));
         gap(content, 12);
         content.addView(status);
+
+        LinearLayout balanceCard = card();
+        balanceCard.addView(label("DEMO ACCOUNT BALANCE", 10, MUTED, true));
+        gap(balanceCard, 8);
+        balanceView = label("—", 27, TEXT, true);
+        balanceCard.addView(balanceView);
+        gap(balanceCard, 5);
+        balanceHintView = label("Balance unavailable until a Demo account is detected.", 11, MUTED, false);
+        balanceCard.addView(balanceHintView);
+        gap(content, 12);
+        content.addView(balanceCard);
 
         LinearLayout mode = card();
         mode.addView(label("AUTOMATION", 10, MUTED, true));
@@ -196,11 +221,58 @@ public class MainActivity extends Activity {
             s.setDatabaseEnabled(true);
             s.setLoadsImagesAutomatically(true);
             s.setSupportMultipleWindows(false);
-            web.setWebViewClient(new WebViewClient());
+            web.setWebViewClient(new WebViewClient() {
+                @Override public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    readVisibleAccountBalance();
+                }
+            });
             web.loadUrl("https://olymptrade.com/");
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
         content.addView(web, lp);
+        balanceHandler.removeCallbacks(balancePoll);
+        balanceHandler.postDelayed(balancePoll, 1500);
+    }
+
+    // Reads rendered page text only. No cookies, tokens or page storage are accessed.
+    private void readVisibleAccountBalance() {
+        if (web == null) return;
+        web.evaluateJavascript("(function(){return document.body ? document.body.innerText : '';})()", raw -> {
+            try {
+                String pageText = new JSONArray("[" + raw + "]").getString(0);
+                String lower = pageText.toLowerCase();
+                int demoAt = lower.indexOf("demo");
+                if (demoAt < 0) {
+                    if (accountStatusView != null) accountStatusView.setText("Demo account not detected");
+                    if (balanceView != null) balanceView.setText("—");
+                    if (balanceHintView != null) balanceHintView.setText("Select Demo in Olymp Trade to show its balance.");
+                    return;
+                }
+                if (accountStatusView != null) accountStatusView.setText("Demo account detected");
+                int start = Math.max(0, demoAt - 80);
+                int end = Math.min(pageText.length(), demoAt + 220);
+                String nearby = pageText.substring(start, end);
+                Pattern money = Pattern.compile("(?i)(?:USD|KES|EUR|GBP|KSh|[$€£])?\\s*\\d[\\d,]*(?:\\.\\d{1,2})");
+                Matcher m = money.matcher(nearby);
+                String found = null;
+                while (m.find()) {
+                    String candidate = m.group().trim();
+                    if (found != null) { found = null; break; }
+                    found = candidate;
+                }
+                if (found != null) {
+                    if (balanceView != null) balanceView.setText(found);
+                    if (balanceHintView != null) balanceHintView.setText("Read from visible Demo account page · refreshes every 5 seconds");
+                } else {
+                    if (balanceView != null) balanceView.setText("Unavailable");
+                    if (balanceHintView != null) balanceHintView.setText("Demo account found, but no clear balance was visible.");
+                }
+            } catch (Exception ignored) {
+                if (balanceView != null) balanceView.setText("Unavailable");
+                if (balanceHintView != null) balanceHintView.setText("Could not read account details from the visible page.");
+            }
+        });
     }
 
     private void signals() {
@@ -253,6 +325,12 @@ public class MainActivity extends Activity {
     private void openUrl(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (Exception e) { Toast.makeText(this, "Could not open link", Toast.LENGTH_SHORT).show(); }
+    }
+
+    @Override protected void onDestroy() {
+        balanceHandler.removeCallbacks(balancePoll);
+        if (web != null) web.destroy();
+        super.onDestroy();
     }
 
     @Override public void onBackPressed() {
