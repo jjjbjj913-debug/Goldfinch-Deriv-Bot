@@ -242,37 +242,41 @@ public class MainActivity extends Activity {
             try {
                 String pageText = new JSONArray("[" + raw + "]").getString(0);
                 String lower = pageText.toLowerCase();
-                int demoAt = lower.indexOf("demo");
+                int demoAt = lower.indexOf("demo account");
+                if (demoAt < 0) demoAt = lower.indexOf("demo");
                 if (demoAt < 0) {
                     if (accountStatusView != null) accountStatusView.setText("Demo account not detected");
                     if (balanceView != null) balanceView.setText("—");
                     if (balanceHintView != null) balanceHintView.setText("Select Demo in Olymp Trade to show its balance.");
                     return;
                 }
+
                 if (accountStatusView != null) accountStatusView.setText("Demo account detected");
-                int balanceAt = lower.indexOf("balance");
-                if (balanceAt < 0) {
-                    if (balanceView != null) balanceView.setText("Unavailable");
-                    if (balanceHintView != null) balanceHintView.setText("Demo account found, but the page did not expose a nearby balance label.");
-                    return;
-                }
-                int start = Math.max(0, balanceAt - 40);
-                int end = Math.min(pageText.length(), balanceAt + 100);
-                String nearby = pageText.substring(start, end);
-                Pattern money = Pattern.compile("(?i)(?:USD|KES|EUR|GBP|KSh|[$€£])?\\s*\\d[\\d,]*(?:\\.\\d{1,2})");
-                Matcher m = money.matcher(nearby);
+
+                // Olymp Trade can show the amount beside the account selector without
+                // displaying the literal word "Balance". Search the Demo account block.
+                int start = Math.max(0, demoAt - 240);
+                int end = Math.min(pageText.length(), demoAt + 100);
+                String accountBlock = pageText.substring(start, end);
+                Pattern money = Pattern.compile("(?i)(?:Đ|D|USD|KES|EUR|GBP|KSh|[$€£])?\\s*(\\d[\\d,]*\\.\\d{2})");
+                Matcher m = money.matcher(accountBlock);
                 String found = null;
+                int bestDistance = Integer.MAX_VALUE;
                 while (m.find()) {
-                    String candidate = m.group().trim();
-                    if (found != null) { found = null; break; }
-                    found = candidate;
+                    int amountAt = start + m.start();
+                    int distance = Math.abs(amountAt - demoAt);
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        found = m.group().trim();
+                    }
                 }
+
                 if (found != null) {
                     if (balanceView != null) balanceView.setText(found);
-                    if (balanceHintView != null) balanceHintView.setText("Read from visible Demo account page · refreshes every 5 seconds");
+                    if (balanceHintView != null) balanceHintView.setText("Read from the visible Demo account selector · refreshes every 5 seconds");
                 } else {
                     if (balanceView != null) balanceView.setText("Unavailable");
-                    if (balanceHintView != null) balanceHintView.setText("Demo account found, but no clear balance was visible.");
+                    if (balanceHintView != null) balanceHintView.setText("Demo account found, but no readable amount was found beside its account selector.");
                 }
             } catch (Exception ignored) {
                 if (balanceView != null) balanceView.setText("Unavailable");
