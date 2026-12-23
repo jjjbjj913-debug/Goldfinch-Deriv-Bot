@@ -3,87 +3,261 @@ package com.goldfinch.olymptrade;
 import android.app.Activity;
 import android.os.Bundle;
 import android.graphics.Color;
-import android.view.View;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.View;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebSettings;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.content.Intent;
+import android.net.Uri;
 
 public class MainActivity extends Activity {
+    private static final int BG = Color.rgb(9, 14, 25);
+    private static final int PANEL = Color.rgb(19, 28, 44);
+    private static final int PANEL2 = Color.rgb(25, 37, 56);
+    private static final int TEXT = Color.rgb(239, 244, 252);
+    private static final int MUTED = Color.rgb(145, 160, 181);
+    private static final int GREEN = Color.rgb(49, 211, 143);
+    private static final int AMBER = Color.rgb(255, 190, 82);
+    private LinearLayout root, content, nav;
     private WebView web;
-    private TextView status;
-    private boolean loaded = false;
+    private String current = "Home";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(12, 18, 30));
+        buildShell();
+        showPage("Home");
+    }
 
-        TextView title = new TextView(this);
-        title.setText("GOLDFINCH  •  OLYMP TRADE");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(18);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(12, 18, 12, 12);
-        root.addView(title);
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius);
+        return d;
+    }
 
-        status = new TextView(this);
-        status.setText("STATUS: DISCONNECTED  |  MODE: DEMO / MANUAL");
-        status.setTextColor(Color.rgb(255, 196, 87));
-        status.setGravity(Gravity.CENTER);
-        status.setPadding(8, 8, 8, 12);
-        root.addView(status);
+    private TextView label(String value, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return t;
+    }
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER);
-        Button login = new Button(this);
-        login.setText("OPEN / LOGIN");
-        login.setOnClickListener(v -> web.loadUrl("https://olymptrade.com/"));
-        actions.addView(login);
-        Button telegram = new Button(this);
-        telegram.setText("TELEGRAM");
-        telegram.setOnClickListener(v -> {
-            try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                android.net.Uri.parse("https://t.me/Goldflinch_bot"))); }
-            catch (Exception e) { Toast.makeText(this, "Telegram could not be opened", Toast.LENGTH_SHORT).show(); }
-        });
-        actions.addView(telegram);
-        root.addView(actions);
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
 
-        TextView notice = new TextView(this);
-        notice.setText("Your Olymp Trade login stays inside this app's browser. This MVP does not read, export or transmit cookies/session IDs. Automatic order execution is disabled until a supported, tested browser-control integration is available.");
-        notice.setTextColor(Color.LTGRAY);
-        notice.setPadding(14, 8, 14, 10);
-        root.addView(notice);
+    private LinearLayout card() {
+        LinearLayout c = column();
+        c.setPadding(16, 15, 16, 15);
+        c.setBackground(shape(PANEL, 22));
+        return c;
+    }
 
-        web = new WebView(this);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setLoadsImagesAutomatically(true);
-        s.setSupportMultipleWindows(false);
-        web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView view, String url) {
-                loaded = url != null && url.startsWith("https://");
-                status.setText(loaded ? "STATUS: WEBSITE LOADED  |  AUTO-TRADING: OFF" : "STATUS: DISCONNECTED");
-            }
-            @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return false;
-            }
-        });
-        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1f));
+    private void gap(LinearLayout parent, int h) {
+        View v = new View(this);
+        parent.addView(v, new LinearLayout.LayoutParams(1, h));
+    }
+
+    private Button action(String text, int color, Runnable run) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTextColor(Color.rgb(8, 16, 27));
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        b.setBackground(shape(color, 16));
+        b.setOnClickListener(v -> run.run());
+        return b;
+    }
+
+    private void buildShell() {
+        root = column();
+        root.setBackgroundColor(BG);
+        root.setPadding(16, 12, 16, 8);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand = label("GOLDFINCH", 20, TEXT, true);
+        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView tag = label("OLYMP TRADE  •  COMPANION", 10, MUTED, true);
+        header.addView(tag);
+        root.addView(header);
+        gap(root, 12);
+
+        content = column();
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        nav = new LinearLayout(this);
+        nav.setGravity(Gravity.CENTER);
+        nav.setBackground(shape(PANEL, 18));
+        nav.setPadding(3, 4, 3, 4);
+        String[] tabs = {"Home", "Trade", "Signals", "Activity", "Settings"};
+        for (String tab : tabs) {
+            TextView item = label(tab, 11, MUTED, true);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(3, 13, 3, 13);
+            item.setOnClickListener(v -> showPage(tab));
+            nav.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        root.addView(nav);
         setContentView(root);
-        web.loadUrl("https://olymptrade.com/");
+    }
+
+    private void showPage(String page) {
+        current = page;
+        content.removeAllViews();
+        switch (page) {
+            case "Home": home(); break;
+            case "Trade": trade(); break;
+            case "Signals": signals(); break;
+            case "Activity": activity(); break;
+            case "Settings": settings(); break;
+        }
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            TextView t = (TextView) nav.getChildAt(i);
+            boolean selected = t.getText().toString().equals(page);
+            t.setTextColor(selected ? GREEN : MUTED);
+            t.setBackground(selected ? shape(PANEL2, 14) : shape(Color.TRANSPARENT, 14));
+        }
+    }
+
+    private void heading(String title, String subtitle) {
+        content.addView(label(title, 25, TEXT, true));
+        gap(content, 4);
+        content.addView(label(subtitle, 12, MUTED, false));
+        gap(content, 16);
+    }
+
+    private void home() {
+        heading("Overview", "Your trading companion at a glance");
+        LinearLayout status = card();
+        status.addView(label("CONNECTION", 10, MUTED, true));
+        gap(status, 7);
+        status.addView(label("Browser not connected", 18, TEXT, true));
+        gap(status, 5);
+        status.addView(label("Open Trade to sign in to Olymp Trade. Your login remains on this device.", 12, MUTED, false));
+        gap(content, 12);
+        content.addView(status);
+
+        LinearLayout mode = card();
+        mode.addView(label("AUTOMATION", 10, MUTED, true));
+        gap(mode, 8);
+        mode.addView(label("Automatic trading is locked", 18, AMBER, true));
+        gap(mode, 6);
+        mode.addView(label("The app does not yet have a verified, supported way to submit Fixed Time orders. No trades will be placed by this build.", 12, MUTED, false));
+        gap(mode, 12);
+        mode.addView(action("Open trading workspace", GREEN, () -> showPage("Trade")));
+        gap(content, 12);
+        content.addView(mode);
+
+        LinearLayout shortcuts = card();
+        shortcuts.addView(label("QUICK ACCESS", 10, MUTED, true));
+        gap(shortcuts, 10);
+        shortcuts.addView(action("View signals", Color.rgb(91, 177, 255), () -> showPage("Signals")));
+        gap(shortcuts, 8);
+        shortcuts.addView(action("Open Telegram", Color.rgb(110, 185, 255), () -> openUrl("https://t.me/Goldflinch_bot")));
+        gap(content, 12);
+        content.addView(shortcuts);
+    }
+
+    private void trade() {
+        heading("Trade workspace", "Sign in here; your session stays on this phone");
+        LinearLayout controls = card();
+        controls.addView(label("OLYMP TRADE", 11, MUTED, true));
+        gap(8);
+        controls.addView(action("Open / reload Olymp Trade", GREEN, () -> {
+            if (web != null) web.loadUrl("https://olymptrade.com/");
+        }));
+        gap(8);
+        controls.addView(label("Order mode: Fixed Time (UP / DOWN)", 13, TEXT, true));
+        gap(6);
+        controls.addView(label("Execution: Not connected • Live orders disabled", 12, AMBER, false));
+        gap(content, 12);
+        content.addView(controls);
+
+        if (web == null) {
+            web = new WebView(this);
+            WebSettings s = web.getSettings();
+            s.setJavaScriptEnabled(true);
+            s.setDomStorageEnabled(true);
+            s.setDatabaseEnabled(true);
+            s.setLoadsImagesAutomatically(true);
+            s.setSupportMultipleWindows(false);
+            web.setWebViewClient(new WebViewClient());
+            web.loadUrl("https://olymptrade.com/");
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
+        content.addView(web, lp);
+    }
+
+    private void signals() {
+        heading("Signals", "Market ideas and strategy status");
+        LinearLayout c = card();
+        c.addView(label("SIGNAL ENGINE", 10, MUTED, true));
+        gap(c, 8);
+        c.addView(label("Waiting for a verified market-data feed", 17, TEXT, true));
+        gap(c, 6);
+        c.addView(label("No fabricated BUY / SELL signals are shown. Connect a permitted data source before enabling signal generation.", 12, MUTED, false));
+        gap(content, 12);
+        content.addView(c);
+        gap(content, 12);
+        LinearLayout rules = card();
+        rules.addView(label("CURRENT SAFETY RULES", 10, MUTED, true));
+        gap(rules, 8);
+        rules.addView(label("• No automatic order submission\n• No session or cookie export\n• No live trading\n• Manual sign-in stays on device", 13, TEXT, false));
+        content.addView(rules);
+    }
+
+    private void activity() {
+        heading("Activity", "Recent app and trading events");
+        LinearLayout c = card();
+        c.addView(label("No trading activity yet", 17, TEXT, true));
+        gap(c, 6);
+        c.addView(label("This companion build has not submitted any Olymp Trade orders. When a verified execution integration is added, order events and results will appear here.", 12, MUTED, false));
+        content.addView(c);
+    }
+
+    private void settings() {
+        heading("Settings", "App preferences and integrations");
+        LinearLayout c = card();
+        c.addView(label("ACCOUNT SECURITY", 11, MUTED, true));
+        gap(c, 8);
+        c.addView(label("Olymp Trade login and browser storage stay on this Android device. Do not share passwords, cookies or session identifiers.", 12, TEXT, false));
+        gap(content, 12);
+        content.addView(c);
+
+        LinearLayout links = card();
+        links.addView(label("CONNECTED SERVICES", 11, MUTED, true));
+        gap(10);
+        links.addView(action("Open Goldfinch Telegram", GREEN, () -> openUrl("https://t.me/Goldflinch_bot")));
+        gap(8);
+        links.addView(action("Open Olymp Trade website", Color.rgb(91, 177, 255), () -> openUrl("https://olymptrade.com/")));
+        gap(8);
+        links.addView(label("ChatGPT authorization / MCP connection: planned for a later update.", 12, MUTED, false));
+        content.addView(links);
+    }
+
+    private void openUrl(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (Exception e) { Toast.makeText(this, "Could not open link", Toast.LENGTH_SHORT).show(); }
     }
 
     @Override public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
+        if ("Trade".equals(current) && web != null && web.canGoBack()) web.goBack();
+        else if (!"Home".equals(current)) showPage("Home");
         else super.onBackPressed();
     }
 }
