@@ -22,6 +22,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 
 public class MainActivity extends Activity {
@@ -36,6 +37,9 @@ public class MainActivity extends Activity {
     private WebView web;
     private String current = "Home";
     private TextView accountStatusView, balanceView, balanceHintView;
+    private SharedPreferences prefs;
+    private EditText stakeInput, noteInput, marketInput, directionInput, lossLimitInput;
+    private static final String PREFS = "goldfinch_local";
     private final Handler balanceHandler = new Handler(Looper.getMainLooper());
     private final Runnable balancePoll = new Runnable() {
         @Override public void run() {
@@ -46,6 +50,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         buildShell();
         showPage("Home");
     }
@@ -213,6 +218,31 @@ public class MainActivity extends Activity {
         gap(content, 12);
         content.addView(controls);
 
+        LinearLayout journalCard = card();
+        journalCard.addView(label("MANUAL TRADE RECORD", 10, MUTED, true));
+        gap(journalCard, 8);
+        stakeInput = new EditText(this);
+        stakeInput.setSingleLine(true);
+        stakeInput.setHint("Stake amount (e.g. 1.00)");
+        stakeInput.setTextColor(TEXT);
+        stakeInput.setHintTextColor(MUTED);
+        stakeInput.setTextSize(14);
+        stakeInput.setText(prefs.getString("last_stake", "1.00"));
+        journalCard.addView(stakeInput);
+        noteInput = new EditText(this);
+        noteInput.setSingleLine(false);
+        noteInput.setHint("Asset / notes (e.g. EUR/USD, reason)");
+        noteInput.setTextColor(TEXT);
+        noteInput.setHintTextColor(MUTED);
+        noteInput.setTextSize(14);
+        journalCard.addView(noteInput);
+        gap(journalCard, 6);
+        journalCard.addView(action("Record manually confirmed trade", GREEN, () -> recordManualTrade()));
+        gap(journalCard, 5);
+        journalCard.addView(label("This records your own confirmed activity only. It does not submit an order.", 11, MUTED, false));
+        gap(content, 10);
+        content.addView(journalCard);
+
         if (web == null) {
             web = new WebView(this);
             WebSettings s = web.getSettings();
@@ -286,50 +316,144 @@ public class MainActivity extends Activity {
     }
 
     private void signals() {
-        heading("Signals", "Market ideas and strategy status");
-        LinearLayout c = card();
-        c.addView(label("SIGNAL ENGINE", 10, MUTED, true));
-        gap(c, 8);
-        c.addView(label("Waiting for a verified market-data feed", 17, TEXT, true));
-        gap(c, 6);
-        c.addView(label("No fabricated BUY / SELL signals are shown. Connect a permitted data source before enabling signal generation.", 12, MUTED, false));
+        heading("Signals & scanner", "Market analysis workspace");
+        LinearLayout status = card();
+        status.addView(label("MARKET DATA CONNECTION", 10, MUTED, true));
+        gap(status, 8);
+        status.addView(label("Not connected", 18, AMBER, true));
+        gap(status, 6);
+        status.addView(label("A live scanner needs an approved market-data feed. This build does not invent prices or BUY / SELL calls.", 12, MUTED, false));
+        gap(status, 8);
+        status.addView(action("Open Olymp Trade market", GREEN, () -> showPage("Trade")));
         gap(content, 12);
-        content.addView(c);
+        content.addView(status);
+
+        LinearLayout record = card();
+        record.addView(label("SAVE A SIGNAL IDEA", 10, MUTED, true));
+        gap(record, 8);
+        marketInput = new EditText(this);
+        marketInput.setSingleLine(true);
+        marketInput.setHint("Asset / market");
+        marketInput.setTextColor(TEXT);
+        marketInput.setHintTextColor(MUTED);
+        record.addView(marketInput);
+        directionInput = new EditText(this);
+        directionInput.setSingleLine(true);
+        directionInput.setHint("Direction and expiry (e.g. UP · 1 minute)");
+        directionInput.setTextColor(TEXT);
+        directionInput.setHintTextColor(MUTED);
+        record.addView(directionInput);
+        gap(record, 6);
+        record.addView(action("Save signal idea", GREEN, () -> {
+            String market = marketInput.getText().toString().trim();
+            String idea = directionInput.getText().toString().trim();
+            if (market.isEmpty() || idea.isEmpty()) {
+                Toast.makeText(this, "Enter the market and your signal idea", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            saveEvent("SIGNAL IDEA", market + " · " + idea);
+            marketInput.setText("");
+            directionInput.setText("");
+            Toast.makeText(this, "Signal idea saved", Toast.LENGTH_SHORT).show();
+        }));
+        gap(record, 6);
+        record.addView(label("Ideas are notes, not generated predictions or broker orders.", 11, MUTED, false));
         gap(content, 12);
+        content.addView(record);
+
         LinearLayout rules = card();
-        rules.addView(label("CURRENT SAFETY RULES", 10, MUTED, true));
+        rules.addView(label("SIGNAL QUALITY CHECKLIST", 10, MUTED, true));
         gap(rules, 8);
-        rules.addView(label("• No automatic order submission\n• No session or cookie export\n• No live trading\n• Manual sign-in stays on device", 13, TEXT, false));
+        rules.addView(label("• Confirm the current market and payout\n• Check trend and recent price action\n• Avoid major news and low-liquidity periods\n• Define stake and maximum loss before entry", 12, TEXT, false));
+        gap(content, 12);
         content.addView(rules);
     }
 
     private void activity() {
-        heading("Activity", "Recent app and trading events");
+        heading("Activity", "Locally saved signal ideas and trade records");
         LinearLayout c = card();
-        c.addView(label("No trading activity yet", 17, TEXT, true));
+        c.addView(label("SESSION JOURNAL", 10, MUTED, true));
+        gap(c, 8);
+        TextView entries = label(journalText(), 12, TEXT, false);
+        entries.setTextIsSelectable(true);
+        c.addView(entries);
+        gap(c, 10);
+        c.addView(action("Mark latest record WIN", GREEN, () -> markLatest("WIN")));
         gap(c, 6);
-        c.addView(label("This companion build has not submitted any Olymp Trade orders. When a verified execution integration is added, order events and results will appear here.", 12, MUTED, false));
+        c.addView(action("Mark latest record LOSS", AMBER, () -> markLatest("LOSS")));
+        gap(c, 6);
+        c.addView(action("Clear local journal", Color.rgb(230, 105, 105), () -> {
+            prefs.edit().remove("journal").apply();
+            showPage("Activity");
+        }));
+        gap(c, 6);
+        c.addView(label("WIN / LOSS labels are your manual outcome notes. They are not verified by Olymp Trade.", 11, MUTED, false));
         content.addView(c);
     }
 
-    private void settings() {
-        heading("Settings", "App preferences and integrations");
-        LinearLayout c = card();
-        c.addView(label("ACCOUNT SECURITY", 11, MUTED, true));
-        gap(c, 8);
-        c.addView(label("Olymp Trade login and browser storage stay on this Android device. Do not share passwords, cookies or session identifiers.", 12, TEXT, false));
-        gap(content, 12);
-        content.addView(c);
+    private void saveEvent(String type, String details) {
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("journal", "[]"));
+            org.json.JSONObject item = new org.json.JSONObject();
+            item.put("time", java.text.DateFormat.getDateTimeInstance().format(new java.util.Date()));
+            item.put("type", type);
+            item.put("details", details);
+            item.put("result", "PENDING");
+            arr.put(item);
+            while (arr.length() > 100) arr.remove(0);
+            prefs.edit().putString("journal", arr.toString()).apply();
+        } catch (Exception ignored) { }
+    }
 
-        LinearLayout links = card();
-        links.addView(label("CONNECTED SERVICES", 11, MUTED, true));
-        gap(links, 10);
-        links.addView(action("Open Goldfinch Telegram", GREEN, () -> openUrl("https://t.me/Goldflinch_bot")));
-        gap(links, 8);
-        links.addView(action("Open Olymp Trade website", Color.rgb(91, 177, 255), () -> openUrl("https://olymptrade.com/")));
-        gap(links, 8);
-        links.addView(label("ChatGPT authorization / MCP connection: planned for a later update.", 12, MUTED, false));
-        content.addView(links);
+    private String journalText() {
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("journal", "[]"));
+            if (arr.length() == 0) return "No records yet. Save a signal idea or record a manually confirmed trade.";
+            StringBuilder b = new StringBuilder();
+            for (int i = arr.length() - 1; i >= 0; i--) {
+                org.json.JSONObject item = arr.getJSONObject(i);
+                b.append(item.optString("time")).append("\\n")
+                 .append(item.optString("type")).append(" · ").append(item.optString("result"))
+                 .append("\\n").append(item.optString("details")).append("\\n\\n");
+            }
+            return b.toString().trim();
+        } catch (Exception e) { return "Journal could not be read."; }
+    }
+
+    private void recordManualTrade() {
+        if (stakeInput == null || noteInput == null) return;
+        String stake = stakeInput.getText().toString().trim();
+        String note = noteInput.getText().toString().trim();
+        try {
+            double amount = Double.parseDouble(stake);
+            if (amount <= 0 || amount > 1000000) throw new NumberFormatException();
+        } catch (Exception e) {
+            Toast.makeText(this, "Enter a valid positive stake", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (note.isEmpty()) {
+            Toast.makeText(this, "Enter the asset and trade details", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        prefs.edit().putString("last_stake", stake).apply();
+        saveEvent("MANUAL TRADE", "Stake " + stake + " · " + note);
+        noteInput.setText("");
+        Toast.makeText(this, "Manual record saved — no order was sent", Toast.LENGTH_LONG).show();
+    }
+
+    private void markLatest(String result) {
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("journal", "[]"));
+            if (arr.length() == 0) {
+                Toast.makeText(this, "No journal entries yet", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            arr.getJSONObject(arr.length() - 1).put("result", result);
+            prefs.edit().putString("journal", arr.toString()).apply();
+            showPage("Activity");
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not update journal", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void openUrl(String url) {
