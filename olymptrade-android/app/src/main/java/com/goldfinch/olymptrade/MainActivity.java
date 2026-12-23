@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private static final int GREEN = Color.rgb(49, 211, 143);
     private static final int AMBER = Color.rgb(255, 190, 82);
     private LinearLayout root, content, nav;
+    private ScrollView pageScroll;
     private WebView web;
     private String current = "Home";
     private TextView accountStatusView, balanceView, balanceHintView;
@@ -54,6 +55,8 @@ public class MainActivity extends Activity {
         buildShell();
         showPage("Home");
     }
+
+    private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
 
     private GradientDrawable shape(int color, int radius) {
         GradientDrawable d = new GradientDrawable();
@@ -79,8 +82,8 @@ public class MainActivity extends Activity {
 
     private LinearLayout card() {
         LinearLayout c = column();
-        c.setPadding(16, 15, 16, 15);
-        c.setBackground(shape(PANEL, 22));
+        c.setPadding(dp(14), dp(12), dp(14), dp(12));
+        c.setBackground(shape(PANEL, dp(16)));
         return c;
     }
 
@@ -104,7 +107,7 @@ public class MainActivity extends Activity {
     private void buildShell() {
         root = column();
         root.setBackgroundColor(BG);
-        root.setPadding(16, 12, 16, 8);
+        root.setPadding(dp(12), dp(8), dp(12), dp(6));
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -113,10 +116,16 @@ public class MainActivity extends Activity {
         TextView tag = label("OLYMP TRADE  •  COMPANION", 10, MUTED, true);
         header.addView(tag);
         root.addView(header);
-        gap(root, 12);
+        gap(root, 8);
 
+        pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(false);
+        pageScroll.setVerticalScrollBarEnabled(true);
+        pageScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         content = column();
-        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        content.setPadding(0, 0, 0, dp(10));
+        pageScroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        root.addView(pageScroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         nav = new LinearLayout(this);
         nav.setGravity(Gravity.CENTER);
@@ -137,6 +146,7 @@ public class MainActivity extends Activity {
     private void showPage(String page) {
         current = page;
         content.removeAllViews();
+        if (pageScroll != null) pageScroll.scrollTo(0, 0);
         switch (page) {
             case "Home": home(); break;
             case "Trade": trade(); break;
@@ -153,7 +163,7 @@ public class MainActivity extends Activity {
     }
 
     private void heading(String title, String subtitle) {
-        content.addView(label(title, 25, TEXT, true));
+        content.addView(label(title, 22, TEXT, true));
         gap(content, 4);
         content.addView(label(subtitle, 12, MUTED, false));
         gap(content, 16);
@@ -259,7 +269,7 @@ public class MainActivity extends Activity {
             });
             web.loadUrl("https://olymptrade.com/");
         }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(520));
         content.addView(web, lp);
         balanceHandler.removeCallbacks(balancePoll);
         balanceHandler.postDelayed(balancePoll, 1500);
