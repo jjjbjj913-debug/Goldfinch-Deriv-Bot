@@ -456,6 +456,49 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private void settings() {
+        heading("Settings", "Local preferences and risk reminders");
+        LinearLayout risk = card();
+        risk.addView(label("DAILY LOSS LIMIT REMINDER", 10, MUTED, true));
+        gap(risk, 8);
+        lossLimitInput = new EditText(this);
+        lossLimitInput.setSingleLine(true);
+        lossLimitInput.setHint("Daily loss limit (e.g. 10.00)");
+        lossLimitInput.setTextColor(TEXT);
+        lossLimitInput.setHintTextColor(MUTED);
+        lossLimitInput.setTextSize(14);
+        lossLimitInput.setInputType(8194);
+        lossLimitInput.setText(prefs.getString("daily_loss_limit", ""));
+        risk.addView(lossLimitInput);
+        gap(risk, 8);
+        risk.addView(action("Save daily loss reminder", GREEN, () -> {
+            String value = lossLimitInput.getText().toString().trim();
+            if (!value.isEmpty()) {
+                try {
+                    double amount = Double.parseDouble(value);
+                    if (amount <= 0 || amount > 1000000) throw new NumberFormatException();
+                } catch (Exception e) {
+                    Toast.makeText(this, "Enter a valid positive limit", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+            prefs.edit().putString("daily_loss_limit", value).apply();
+            Toast.makeText(this, value.isEmpty() ? "Reminder cleared" : "Reminder saved on this phone", Toast.LENGTH_SHORT).show();
+        }));
+        gap(risk, 8);
+        risk.addView(label("Reminder only: this app does not monitor broker losses or stop trading automatically.", 11, MUTED, false));
+        gap(content, 12);
+        content.addView(risk);
+
+        LinearLayout info = card();
+        info.addView(label("APP INFORMATION", 10, MUTED, true));
+        gap(info, 8);
+        info.addView(label("Goldfinch Olymp Trade Companion\nBalance reading uses visible page text. Signal ideas and trade records are stored locally on this device. Broker order execution is not connected.", 12, TEXT, false));
+        gap(content, 12);
+        content.addView(info);
+    }
+
     private void openUrl(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (Exception e) { Toast.makeText(this, "Could not open link", Toast.LENGTH_SHORT).show(); }
