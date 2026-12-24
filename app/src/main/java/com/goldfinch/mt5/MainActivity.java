@@ -1,0 +1,117 @@
+package com.goldfinch.mt5;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.graphics.Color;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+public class MainActivity extends Activity {
+    private static final String PREFS = "mt5_secure_store";
+    private static final String KEY_ALIAS = "goldfinch_mt5_key";
+    private EditText loginInput, passwordInput, serverInput;
+    private TextView status;
+    private WebView webView;
+    private boolean terminalVisible = false;
+    private int dp(float v) { return (int)(v * getResources().getDisplayMetrics().density); }
+
+    @Override public void onCreate(Bundle state) { super.onCreate(state); showSetup(); }
+
+    private TextView text(String value, int size, int color) {
+        TextView t = new TextView(this); t.setText(value); t.setTextSize(size); t.setTextColor(color); return t;
+    }
+    private void showSetup() {
+        terminalVisible = false;
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(22),dp(28),dp(22),dp(20)); root.setBackgroundColor(Color.rgb(10,16,29));
+        TextView brand = text("GOLDFINCH",13,Color.rgb(80,210,170)); brand.setLetterSpacing(.18f); root.addView(brand);
+        TextView heading = text("MT5 Trading",29,Color.WHITE); heading.setTypeface(null,1);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1,-2); hp.topMargin=dp(12); root.addView(heading,hp);
+        TextView sub = text("Connect your Deriv MetaTrader 5 account",14,Color.LTGRAY);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1,-2); sp.topMargin=dp(5); root.addView(sub,sp);
+        loginInput=field(root,"MT5 login number",false);
+        passwordInput=field(root,"MT5 password",true);
+        serverInput=field(root,"MT5 server (e.g. Deriv-Demo)",false);
+        Button connect=button("SAVE DETAILS & OPEN MT5"); LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,dp(54)); cp.topMargin=dp(18); root.addView(connect,cp);
+        connect.setOnClickListener(v->saveAndOpen());
+        status=text("Credentials are encrypted and stored on this device only.",12,Color.rgb(170,185,205));
+        LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(-1,-2); st.topMargin=dp(14); root.addView(status,st);
+        Button reopen=button("OPEN TRADING TERMINAL"); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48)); rp.topMargin=dp(18); root.addView(reopen,rp);
+        reopen.setOnClickListener(v->openHub());
+        TextView note=text("Starter build: opens Deriv's official Trader's Hub. MT5 login autofill and automated order execution are not yet implemented or verified.",12,Color.rgb(185,190,205));
+        LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2); np.topMargin=dp(18); root.addView(note,np);
+        setContentView(root); loadSavedFields();
+    }
+    private EditText field(LinearLayout root,String hint,boolean secret) {
+        EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setTextColor(Color.WHITE);
+        e.setHintTextColor(Color.rgb(135,150,170)); e.setPadding(dp(14),0,dp(14),0);
+        if(secret)e.setInputType(129);
+        e.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(80,100,125)));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(54)); p.topMargin=dp(14); root.addView(e,p); return e;
+    }
+    private Button button(String label) {
+        Button b=new Button(this); b.setText(label); b.setTextColor(Color.WHITE); b.setAllCaps(false);
+        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(0,145,115))); return b;
+    }
+    private void saveAndOpen() {
+        String login=loginInput.getText().toString().trim(), password=passwordInput.getText().toString(), server=serverInput.getText().toString().trim();
+        if(login.isEmpty()||password.isEmpty()||server.isEmpty()){Toast.makeText(this,"Enter login, password and server",Toast.LENGTH_LONG).show();return;}
+        try {
+            getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("login",encrypt(login)).putString("password",encrypt(password)).putString("server",encrypt(server)).apply();
+            status.setText("Account details saved securely on this phone."); passwordInput.setText(""); openHub();
+        } catch(Exception ex){Toast.makeText(this,"Secure storage error",Toast.LENGTH_LONG).show();}
+    }
+    private void loadSavedFields() {
+        try {
+            SharedPreferences p=getSharedPreferences(PREFS,MODE_PRIVATE);
+            if(p.contains("login"))loginInput.setText(decrypt(p.getString("login","")));
+            if(p.contains("server"))serverInput.setText(decrypt(p.getString("server","")));
+            if(p.contains("login"))status.setText("Saved MT5 account details found on this device.");
+        } catch(Exception e){status.setText("Saved credentials could not be read. Please enter them again.");}
+    }
+    private SecretKey getKey() throws Exception {
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        if(ks.containsAlias(KEY_ALIAS))return ((KeyStore.SecretKeyEntry)ks.getEntry(KEY_ALIAS,null)).getSecretKey();
+        KeyGenerator kg=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build());
+        return kg.generateKey();
+    }
+    private String encrypt(String plain)throws Exception {
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,getKey());
+        byte[] enc=c.doFinal(plain.getBytes(StandardCharsets.UTF_8)),iv=c.getIV(),out=new byte[iv.length+enc.length];
+        System.arraycopy(iv,0,out,0,iv.length);System.arraycopy(enc,0,out,iv.length,enc.length);return Base64.encodeToString(out,Base64.NO_WRAP);
+    }
+    private String decrypt(String value)throws Exception {
+        byte[] all=Base64.decode(value,Base64.NO_WRAP),iv=new byte[12],data=new byte[all.length-12];
+        System.arraycopy(all,0,iv,0,12);System.arraycopy(all,12,data,0,data.length);
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,getKey(),new GCMParameterSpec(128,iv));
+        return new String(c.doFinal(data),StandardCharsets.UTF_8);
+    }
+    private void openHub() {
+        terminalVisible=true; webView=new WebView(this); webView.getSettings().setJavaScriptEnabled(true);
+        webView.getSettings().setDomStorageEnabled(true); webView.getSettings().setDatabaseEnabled(true);
+        CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(webView,true);
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView view,String url){return !(url.startsWith("https://")||url.startsWith("http://"));}});
+        webView.loadUrl("https://home.deriv.com/"); setContentView(webView);
+    }
+    @Override public void onBackPressed(){if(terminalVisible&&webView!=null&&webView.canGoBack())webView.goBack();else if(terminalVisible)showSetup();else super.onBackPressed();}
+}
