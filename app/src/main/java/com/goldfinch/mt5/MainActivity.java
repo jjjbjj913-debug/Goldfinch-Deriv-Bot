@@ -127,7 +127,7 @@ public class MainActivity extends Activity {
             String server = decrypt(p.getString("server", ""));
             String js = "(function(){try{" +
                 "var body=(document.body&&document.body.innerText||'').toLowerCase();" +
-                "if(!(body.includes('connect to account')||body.includes('metatrader')||body.includes('mt5')))return 'not-mt5-form';" +
+                "if(!body.includes('connect to account'))return 'not-mt5-form';" +
                 "var vis=function(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0;};" +
                 "var inputs=Array.from(document.querySelectorAll('input')).filter(vis);" +
                 "var pw=inputs.find(e=>e.type==='password');" +
@@ -135,13 +135,13 @@ public class MainActivity extends Activity {
                 "if(!pw||!login)return 'login-form-not-detected';" +
                 "var set=function(e,v){var p=Object.getPrototypeOf(e);var d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(e,v);else e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};" +
                 "set(login," + JSONObject.quote(login) + ");set(pw," + JSONObject.quote(password) + ");" +
-                "var srv=inputs.find(e=>e!==pw&&e!==login&&/server/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||'')));" +
+                "var srv=Array.from(document.querySelectorAll('input,select')).find(e=>e!==pw&&e!==login&&/server/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||'')+' '+(e.labels&&Array.from(e.labels).map(x=>x.innerText).join(' ')||'')));" +
                 "if(srv)set(srv," + JSONObject.quote(server) + ");" +
                 "return 'credentials-filled-review-and-connect';" +
                 "}catch(e){return 'autofill-error';}})();";
             view.evaluateJavascript(js, result -> {
                 if (result != null && result.contains("credentials-filled-review-and-connect")) {
-                    status = null;
+                    /* status is intentionally not changed from a WebView callback */
                 }
             });
         } catch (Exception e) {
