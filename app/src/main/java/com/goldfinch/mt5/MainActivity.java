@@ -136,7 +136,7 @@ public class MainActivity extends Activity {
                 "var set=function(e,v){var p=Object.getPrototypeOf(e);var d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(e,v);else e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};" +
                 "set(login," + JSONObject.quote(login) + ");set(pw," + JSONObject.quote(password) + ");" +
                 "var srv=Array.from(document.querySelectorAll('input,select')).find(e=>e!==pw&&e!==login&&/server/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||'')+' '+(e.labels&&Array.from(e.labels).map(x=>x.innerText).join(' ')||'')));" +
-                "if(srv)set(srv," + JSONObject.quote(server) + ");" +
+                "if(srv){if(srv.tagName==='SELECT'){var wanted=" + JSONObject.quote(server.toLowerCase()) + ";var opt=Array.from(srv.options).find(o=>o.text.toLowerCase().includes(wanted));if(opt){srv.value=opt.value;srv.dispatchEvent(new Event('change',{bubbles:true}));}}else set(srv," + JSONObject.quote(server) + ");}" +
                 "return 'credentials-filled-review-and-connect';" +
                 "}catch(e){return 'autofill-error';}})();";
             view.evaluateJavascript(js, result -> {
