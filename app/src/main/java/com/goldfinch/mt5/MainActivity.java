@@ -50,14 +50,14 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1,-2); sp.topMargin=dp(5); root.addView(sub,sp);
         loginInput=field(root,"MT5 login number",false);
         passwordInput=field(root,"MT5 password",true);
-        serverInput=field(root,"MT5 server (e.g. Deriv-Demo)",false);
+        serverInput=field(root,"MT5 server (e.g. Deriv-Demo)",false); serverInput.setText("Deriv-Demo");
         Button connect=button("SAVE DETAILS & OPEN MT5"); LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,dp(54)); cp.topMargin=dp(18); root.addView(connect,cp);
         connect.setOnClickListener(v->saveAndOpen());
         status=text("Credentials are encrypted and stored on this device only.",12,Color.rgb(170,185,205));
         LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(-1,-2); st.topMargin=dp(14); root.addView(status,st);
         Button reopen=button("OPEN TRADING TERMINAL"); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48)); rp.topMargin=dp(18); root.addView(reopen,rp);
         reopen.setOnClickListener(v->openHub());
-        TextView note=text("Starter build: opens Deriv's official Trader's Hub. MT5 login autofill and automated order execution are not yet implemented or verified.",12,Color.rgb(185,190,205));
+        TextView note=text("Opens the direct Deriv demo MT5 terminal. Saved login details can be filled into the MT5 connection form; review the details and tap Connect. Automated trading is not yet implemented or verified.",12,Color.rgb(185,190,205));
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2); np.topMargin=dp(18); root.addView(note,np);
         setContentView(root); loadSavedFields();
     }
@@ -113,8 +113,7 @@ public class MainActivity extends Activity {
             String h = u.getHost();
             if (!"https".equalsIgnoreCase(u.getScheme()) || h == null) return false;
             h = h.toLowerCase();
-            return h.equals("deriv.com") || h.endsWith(".deriv.com") ||
-                   h.equals("metatrader.app") || h.endsWith(".metatrader.app");
+            return h.equals("mt5-demo-web.deriv.com");
         } catch (Exception e) { return false; }
     }
     private void tryAutoFillMt5(WebView view, String url) {
@@ -162,7 +161,7 @@ public class MainActivity extends Activity {
                 tryAutoFillMt5(view,url);
             }
         });
-        webView.loadUrl("https://home.deriv.com/"); setContentView(webView);
+        webView.loadUrl("https://mt5-demo-web.deriv.com/terminal/chart"); setContentView(webView);
     }
     @Override public void onBackPressed(){if(terminalVisible&&webView!=null&&webView.canGoBack())webView.goBack();else if(terminalVisible)showSetup();else super.onBackPressed();}
 }
