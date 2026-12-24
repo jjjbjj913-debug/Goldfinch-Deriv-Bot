@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(-1,-2); st.topMargin=dp(14); root.addView(status,st);
         Button reopen=button("OPEN TRADING TERMINAL"); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48)); rp.topMargin=dp(18); root.addView(reopen,rp);
         reopen.setOnClickListener(v->openHub());
-        TextView note=text("Opens the direct Deriv demo MT5 terminal. Saved login details can be filled into the MT5 connection form; review the details and tap Connect. Automated trading is not yet implemented or verified.",12,Color.rgb(185,190,205));
+        TextView note=text("Opens the direct Deriv demo MT5 terminal. For Deriv-Demo, the app attempts to fill and submit the MT5 login form automatically. Trading automation is not yet implemented or verified.",12,Color.rgb(185,190,205));
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2); np.topMargin=dp(18); root.addView(note,np);
         setContentView(root); loadSavedFields();
     }
@@ -124,27 +124,41 @@ public class MainActivity extends Activity {
             String login = decrypt(p.getString("login", ""));
             String password = decrypt(p.getString("password", ""));
             String server = decrypt(p.getString("server", ""));
-            String js = "(function(){try{" +
-                "var body=(document.body&&document.body.innerText||'').toLowerCase();" +
-                "if(!body.includes('connect to account'))return 'not-mt5-form';" +
-                "var vis=function(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0;};" +
-                "var inputs=Array.from(document.querySelectorAll('input')).filter(vis);" +
-                "var pw=inputs.find(e=>e.type==='password');" +
-                "var login=inputs.find(e=>e!==pw&&(/login|account|id/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||''))||e.type==='text'));" +
-                "if(!pw||!login)return 'login-form-not-detected';" +
-                "var set=function(e,v){var p=Object.getPrototypeOf(e);var d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(e,v);else e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};" +
-                "set(login," + JSONObject.quote(login) + ");set(pw," + JSONObject.quote(password) + ");" +
-                "var srv=Array.from(document.querySelectorAll('input,select')).find(e=>e!==pw&&e!==login&&/server/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||'')+' '+(e.labels&&Array.from(e.labels).map(x=>x.innerText).join(' ')||'')));" +
-                "if(srv){if(srv.tagName==='SELECT'){var wanted=" + JSONObject.quote(server.toLowerCase()) + ";var opt=Array.from(srv.options).find(o=>o.text.toLowerCase().includes(wanted));if(opt){srv.value=opt.value;srv.dispatchEvent(new Event('change',{bubbles:true}));}}else set(srv," + JSONObject.quote(server) + ");}" +
-                "return 'credentials-filled-review-and-connect';" +
-                "}catch(e){return 'autofill-error';}})();";
+            // This build deliberately remains demo-only.
+            if (!"Deriv-Demo".equalsIgnoreCase(server.trim())) {
+                runOnUiThread(() -> Toast.makeText(this, "This build is restricted to Deriv-Demo.", Toast.LENGTH_LONG).show());
+                return;
+            }
+            String js = "(function(){"
+                + "if(window.__goldfinchLoginPollStarted)return 'poll-already-running';"
+                + "window.__goldfinchLoginPollStarted=true;"
+                + "var loginValue=" + JSONObject.quote(login) + ";"
+                + "var passwordValue=" + JSONObject.quote(password) + ";"
+                + "var serverValue=" + JSONObject.quote(server) + ";"
+                + "var attempt=0;"
+                + "var visible=function(e){var r=e.getBoundingClientRect();var s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};"
+                + "var setValue=function(e,v){var p=Object.getPrototypeOf(e);var d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(e,v);else e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};"
+                + "var poll=function(){attempt++;try{"
+                + "var body=(document.body&&document.body.innerText||'').toLowerCase();"
+                + "var fields=Array.from(document.querySelectorAll('input')).filter(visible);"
+                + "var pw=fields.find(e=>e.type==='password');"
+                + "var user=fields.find(e=>e!==pw&&(/login|account|user|id/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||''))||e.type==='text'||e.inputMode==='numeric'));"
+                + "var serverField=Array.from(document.querySelectorAll('input,select,[role=combobox]')).filter(visible).find(e=>/server/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||'')+' '+(e.labels?Array.from(e.labels).map(x=>x.innerText).join(' '):'')));"
+                + "if(pw&&user){setValue(user,loginValue);setValue(pw,passwordValue);"
+                + "var serverSet=false;"
+                + "if(serverField){if(serverField.tagName==='SELECT'){var opt=Array.from(serverField.options).find(o=>(o.text+' '+o.value).toLowerCase().includes(serverValue.toLowerCase()));if(opt){serverField.value=opt.value;serverField.dispatchEvent(new Event('change',{bubbles:true}));serverSet=true;}}else if(serverField.tagName==='INPUT'){setValue(serverField,serverValue);serverSet=true;}else{serverField.click();var opt2=Array.from(document.querySelectorAll('[role=option],li,button')).find(e=>visible(e)&&(e.innerText||'').trim().toLowerCase()===serverValue.toLowerCase());if(opt2){opt2.click();serverSet=true;}}}"
+                + "if(serverSet){var buttons=Array.from(document.querySelectorAll('button,[role=button]')).filter(visible);var connect=buttons.find(e=>/^(connect|connect to account|login|log in)$/i.test((e.innerText||e.getAttribute('aria-label')||'').trim()));if(connect){connect.click();window.__goldfinchLoginSubmitted=true;return 'login-submitted';}}"
+                + "}"
+                + "if(attempt<30&&!window.__goldfinchLoginSubmitted){setTimeout(poll,1000);}else if(!window.__goldfinchLoginSubmitted){window.__goldfinchLoginPollStarted=false;}"
+                + "}catch(e){if(attempt<30)setTimeout(poll,1000);else window.__goldfinchLoginPollStarted=false;}};"
+                + "setTimeout(poll,1200);return 'login-monitor-started';})();";
             view.evaluateJavascript(js, result -> {
-                if (result != null && result.contains("credentials-filled-review-and-connect")) {
-                    /* status is intentionally not changed from a WebView callback */
+                if (result != null && result.contains("login-submitted")) {
+                    runOnUiThread(() -> Toast.makeText(this, "MT5 login submitted. Waiting for account confirmation…", Toast.LENGTH_LONG).show());
                 }
             });
         } catch (Exception e) {
-            // Keep the terminal usable if autofill cannot be completed.
+            runOnUiThread(() -> Toast.makeText(this, "Could not prepare automatic MT5 login. Please connect manually.", Toast.LENGTH_LONG).show());
         }
     }
     private void openHub() {
