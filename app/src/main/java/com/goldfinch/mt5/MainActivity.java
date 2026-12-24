@@ -7,6 +7,8 @@ import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.net.Uri;
+import org.json.JSONObject;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -105,12 +107,61 @@ public class MainActivity extends Activity {
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,getKey(),new GCMParameterSpec(128,iv));
         return new String(c.doFinal(data),StandardCharsets.UTF_8);
     }
+    private boolean isTrustedDerivOrTerminal(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String h = u.getHost();
+            if (!"https".equalsIgnoreCase(u.getScheme()) || h == null) return false;
+            h = h.toLowerCase();
+            return h.equals("deriv.com") || h.endsWith(".deriv.com") ||
+                   h.equals("metatrader.app") || h.endsWith(".metatrader.app");
+        } catch (Exception e) { return false; }
+    }
+    private void tryAutoFillMt5(WebView view, String url) {
+        if (!isTrustedDerivOrTerminal(url)) return;
+        try {
+            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (!p.contains("login") || !p.contains("password") || !p.contains("server")) return;
+            String login = decrypt(p.getString("login", ""));
+            String password = decrypt(p.getString("password", ""));
+            String server = decrypt(p.getString("server", ""));
+            String js = "(function(){try{" +
+                "var body=(document.body&&document.body.innerText||'').toLowerCase();" +
+                "if(!(body.includes('connect to account')||body.includes('metatrader')||body.includes('mt5')))return 'not-mt5-form';" +
+                "var vis=function(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0;};" +
+                "var inputs=Array.from(document.querySelectorAll('input')).filter(vis);" +
+                "var pw=inputs.find(e=>e.type==='password');" +
+                "var login=inputs.find(e=>e!==pw&&(/login|account|id/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||''))||e.type==='text'));" +
+                "if(!pw||!login)return 'login-form-not-detected';" +
+                "var set=function(e,v){var p=Object.getPrototypeOf(e);var d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(e,v);else e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};" +
+                "set(login," + JSONObject.quote(login) + ");set(pw," + JSONObject.quote(password) + ");" +
+                "var srv=inputs.find(e=>e!==pw&&e!==login&&/server/i.test((e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.name||'')));" +
+                "if(srv)set(srv," + JSONObject.quote(server) + ");" +
+                "return 'credentials-filled-review-and-connect';" +
+                "}catch(e){return 'autofill-error';}})();";
+            view.evaluateJavascript(js, result -> {
+                if (result != null && result.contains("credentials-filled-review-and-connect")) {
+                    status = null;
+                }
+            });
+        } catch (Exception e) {
+            // Keep the terminal usable if autofill cannot be completed.
+        }
+    }
     private void openHub() {
         terminalVisible=true; webView=new WebView(this); webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true); webView.getSettings().setDatabaseEnabled(true);
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(webView,true);
         webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView view,String url){return !(url.startsWith("https://")||url.startsWith("http://"));}});
+        webView.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,String url) {
+                return !isTrustedDerivOrTerminal(url);
+            }
+            @Override public void onPageFinished(WebView view,String url) {
+                super.onPageFinished(view,url);
+                tryAutoFillMt5(view,url);
+            }
+        });
         webView.loadUrl("https://home.deriv.com/"); setContentView(webView);
     }
     @Override public void onBackPressed(){if(terminalVisible&&webView!=null&&webView.canGoBack())webView.goBack();else if(terminalVisible)showSetup();else super.onBackPressed();}
