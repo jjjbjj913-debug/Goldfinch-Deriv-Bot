@@ -51,6 +51,23 @@ public class MainActivity extends Activity {
           "if(window.GoldfinchInspector)GoldfinchInspector.report(JSON.stringify(result,null,2));return 'inspection-complete';" +
           "}catch(e){if(window.GoldfinchInspector)GoldfinchInspector.report('Inspector error: '+e.message);return 'inspection-error';}})();";
     }
+    // Observe the terminal's own transport without sending trading commands.
+    // This is a discovery adapter: MT5's private WebSocket protocol must be mapped
+    // from observed demo traffic before any order execution can be enabled.
+    private String protocolMonitorScript() {
+        return "(function(){try{" +
+          "if(window.__goldfinchProtocolMonitor)return 'monitor-already-running';" +
+          "window.__goldfinchProtocolMonitor=true;" +
+          "var events=[];var seq=0;" +
+          "var cleanUrl=function(u){try{var x=new URL(u,location.href);return x.origin+x.pathname;}catch(e){return 'unknown';}};" +
+          "var summary=function(v){var o={kind:typeof v,length:0};if(typeof v==='string'){o.length=v.length;try{var j=JSON.parse(v);if(j&&typeof j==='object'){o.json=true;o.keys=Object.keys(j).slice(0,24);o.event=j.event||j.type||j.action||j.method||null;if(Array.isArray(j)&&j.length){o.arrayEvent=typeof j[0]==='string'?j[0]:null;}}}catch(e){}}else if(v&&v.byteLength!==undefined){o.length=v.byteLength;}return o;};" +
+          "var push=function(e){events.push(e);if(events.length>80)events.shift();try{if(window.GoldfinchInspector)GoldfinchInspector.report(JSON.stringify({type:'transport',url:location.href,transport:events.slice(-24)},null,2));}catch(x){}};" +
+          "var NativeWS=window.WebSocket;" +
+          "if(NativeWS){window.WebSocket=new Proxy(NativeWS,{construct:function(T,args){var w=Reflect.construct(T,args);var u=cleanUrl(args[0]);push({n:++seq,transport:'websocket',state:'created',url:u,protocols:args[1]?(Array.isArray(args[1])?'array':'provided'):'none'});w.addEventListener('open',function(){push({n:++seq,transport:'websocket',state:'open',url:u});});w.addEventListener('message',function(e){var z=summary(e.data);push({n:++seq,transport:'websocket',state:'message',url:u,meta:z});});w.addEventListener('close',function(e){push({n:++seq,transport:'websocket',state:'closed',url:u,code:e.code});});w.addEventListener('error',function(){push({n:++seq,transport:'websocket',state:'error',url:u});});var send=w.send;w.send=function(data){push({n:++seq,transport:'websocket',state:'send',url:u,meta:summary(data)});return send.call(this,data);};return w;}});}" +
+          "var snapshot=function(){var vis=function(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width>0&&r.height>0&&c.display!=='none'&&c.visibility!=='hidden';};var b=Array.from(document.querySelectorAll('button,[role=button],input[type=button],input[type=submit]')).filter(vis).map(function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||e.title||'').trim().replace(/\\s+/g,' ').slice(0,70);}).filter(Boolean).slice(0,45);var frames=Array.from(document.querySelectorAll('iframe')).map(function(e){return {src:cleanUrl(e.src),title:e.title||''};}).slice(0,12);var resources=performance.getEntriesByType('resource').map(function(e){return e.name;}).filter(function(u){return /socket|stream|trade|terminal|api/i.test(u);}).map(cleanUrl).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(0,30);return {type:'mt5-discovery',url:location.href,title:document.title,at:new Date().toISOString(),websocketHooked:!!NativeWS,buttons:b,canvasCount:document.querySelectorAll('canvas').length,iframes:frames,networkResources:resources,transportEvents:events.slice(-20)};};" +
+          "var report=function(){try{if(window.GoldfinchInspector)GoldfinchInspector.report(JSON.stringify(snapshot(),null,2));}catch(e){}};report();window.__goldfinchProtocolTimer=setInterval(report,12000);return 'protocol-monitor-started';" +
+          "}catch(e){if(window.GoldfinchInspector)GoldfinchInspector.report('Protocol monitor error: '+e.message);return 'protocol-monitor-error';}})();";
+    }
     private int dp(float v) { return (int)(v * getResources().getDisplayMetrics().density); }
 
     @Override public void onCreate(Bundle state) { super.onCreate(state); showSetup(); }
@@ -193,7 +210,7 @@ public class MainActivity extends Activity {
             @Override public void onPageFinished(WebView view,String url) {
                 super.onPageFinished(view,url);
                 tryAutoFillMt5(view,url);
-                view.postDelayed(() -> view.evaluateJavascript(inspectorScript(), null), 4500);
+                view.postDelayed(() -> { view.evaluateJavascript(inspectorScript(), null); view.evaluateJavascript(protocolMonitorScript(), null); }, 4500);
             }
         });
         FrameLayout shell = new FrameLayout(this);
@@ -203,9 +220,9 @@ public class MainActivity extends Activity {
         TextView heading = text("GOLDFINCH • DEMO MODE",12,Color.rgb(80,210,170)); heading.setTypeface(null,1); panel.addView(heading);
         TextView rules = text("Trade defaults\nLot size: 0.01\nStop loss: automatic selection\nExit: net floating profit > $0.00\nExecution remains locked until terminal controls are verified.",12,Color.WHITE);
         LinearLayout.LayoutParams rulesP=new LinearLayout.LayoutParams(-1,-2); rulesP.topMargin=dp(6); panel.addView(rules,rulesP);
-        Button inspect = button("INSPECT MT5 CONTROLS"); LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,dp(42)); ip.topMargin=dp(8); panel.addView(inspect,ip);
+        Button inspect = button("START MT5 PROTOCOL INSPECTOR"); LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,dp(42)); ip.topMargin=dp(8); panel.addView(inspect,ip);
         inspectorReport=text("Waiting for terminal inspection…",10,Color.rgb(185,200,215)); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2); rp.topMargin=dp(6); panel.addView(inspectorReport,rp);
-        inspect.setOnClickListener(v -> webView.evaluateJavascript(inspectorScript(), null));
+        inspect.setOnClickListener(v -> { webView.evaluateJavascript(protocolMonitorScript(), null); webView.evaluateJavascript(inspectorScript(), null); });
         ScrollView scroller=new ScrollView(this); scroller.setFillViewport(false); scroller.addView(panel);
         shell.addView(scroller,new FrameLayout.LayoutParams(-1,dp(250),android.view.Gravity.TOP));
         setContentView(shell);
