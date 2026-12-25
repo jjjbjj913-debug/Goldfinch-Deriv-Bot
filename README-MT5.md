@@ -1,16 +1,17 @@
-# Goldfinch MT5 (fresh Android app)
+# Goldfinch MT5
 
-This is a separate Android application project on the `MT5` branch.
+Separate Android app on the `MT5` branch.
 
-## Current starter scope
-- Native Android app shell.
-- MT5 login ID, password and server input.
-- Credentials encrypted locally with Android Keystore (AES/GCM); no credential is sent to GitHub.
-- Embedded WebView opens Deriv Trader's Hub over HTTPS.
-- GitHub Actions workflow builds a debug APK and uploads it as an artifact.
+## Version 1.0.3 — protocol discovery
+- Keeps the Deriv-Demo login flow and Android Keystore credential encryption.
+- Adds a WebView discovery monitor that inventories visible terminal controls, canvases, frames and relevant resource URLs.
+- Observes WebSocket connections created after the monitor is installed, recording connection state and metadata only. Message bodies and credentials are not logged.
+- Repeats terminal snapshots every 12 seconds.
 
-## Important current limitation
-The starter does **not** yet automatically sign in to the MT5 web terminal or place trades. Deriv's documented web flow first opens Trader's Hub, then the user selects an MT5 account and opens MetaTrader 5 web, where MT5 credentials are entered. The exact terminal launch URL and login form must be verified before adding safe autofill. Trade execution must be tested on a demo account before live use.
+## Important limitations
+This is a transport-discovery build, **not an automatic trader**. The monitor is installed after the page load, so it may miss an already-open WebSocket. It cannot read chart data drawn only to canvas or inspect cross-origin frame internals. No MT5-specific protocol, market-data subscription, order request, stop-loss placement, or position-close command has yet been verified. The Pocket Option socket protocol is not compatible with MT5.
+
+Trading remains disabled. Do not use a real account. The next step is to inspect the discovery report on the Deriv-Demo terminal and identify a supported MT5 data and order interface before implementing execution.
 
 ## Build
-GitHub Actions: Actions → Build MT5 Android APK → Run workflow (or push to branch `MT5`). Download the `Goldfinch-MT5-debug` artifact after a successful run.
+GitHub Actions → Build MT5 Android APK. Pushes to `MT5` trigger a debug build and upload the `Goldfinch-MT5-debug` artifact.
