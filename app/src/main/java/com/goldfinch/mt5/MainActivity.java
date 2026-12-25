@@ -7,6 +7,9 @@ import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.JavascriptInterface;
+import android.widget.FrameLayout;
+import android.widget.ScrollView;
 import android.net.Uri;
 import org.json.JSONObject;
 import android.widget.Button;
@@ -31,7 +34,23 @@ public class MainActivity extends Activity {
     private EditText loginInput, passwordInput, serverInput;
     private TextView status;
     private WebView webView;
+    private TextView inspectorReport;
     private boolean terminalVisible = false;
+    private class InspectorBridge {
+        @JavascriptInterface public void report(String json) {
+            runOnUiThread(() -> { if (inspectorReport != null) inspectorReport.setText("TERMINAL INSPECTOR\n" + json); });
+        }
+    }
+    private String inspectorScript() {
+        return "(function(){try{" +
+          "var vis=e=>{var r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};" +
+          "var txt=e=>(e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('title')||'').trim().replace(/\\\\s+/g,' ').slice(0,90);" +
+          "var buttons=Array.from(document.querySelectorAll('button,[role=button],input[type=submit],input[type=button]')).filter(vis).map(txt).filter(Boolean).slice(0,60);" +
+          "var inputs=Array.from(document.querySelectorAll('input,select,textarea,[role=combobox]')).filter(vis).map(e=>({tag:e.tagName,type:e.type||'',label:e.getAttribute('aria-label')||e.placeholder||e.name||'',value:e.type==='password'?'[hidden]':(e.value||'').slice(0,40)})).slice(0,60);" +
+          "var result={url:location.href,title:document.title,scannedAt:new Date().toISOString(),canvasCount:document.querySelectorAll('canvas').length,buttons:buttons,inputs:inputs,visibleText:(document.body&&document.body.innerText||'').slice(0,3500)};" +
+          "if(window.GoldfinchInspector)GoldfinchInspector.report(JSON.stringify(result,null,2));return 'inspection-complete';" +
+          "}catch(e){if(window.GoldfinchInspector)GoldfinchInspector.report('Inspector error: '+e.message);return 'inspection-error';}})();";
+    }
     private int dp(float v) { return (int)(v * getResources().getDisplayMetrics().density); }
 
     @Override public void onCreate(Bundle state) { super.onCreate(state); showSetup(); }
@@ -166,6 +185,7 @@ public class MainActivity extends Activity {
         webView.getSettings().setDomStorageEnabled(true); webView.getSettings().setDatabaseEnabled(true);
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(webView,true);
         webView.setWebChromeClient(new WebChromeClient());
+        webView.addJavascriptInterface(new InspectorBridge(), "GoldfinchInspector");
         webView.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,String url) {
                 return !isTrustedDerivOrTerminal(url);
@@ -173,9 +193,23 @@ public class MainActivity extends Activity {
             @Override public void onPageFinished(WebView view,String url) {
                 super.onPageFinished(view,url);
                 tryAutoFillMt5(view,url);
+                view.postDelayed(() -> view.evaluateJavascript(inspectorScript(), null), 4500);
             }
         });
-        webView.loadUrl("https://mt5-demo-web.deriv.com/terminal/chart"); setContentView(webView);
+        FrameLayout shell = new FrameLayout(this);
+        shell.addView(webView, new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout panel = new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(12),dp(10),dp(12),dp(10)); panel.setBackgroundColor(Color.argb(238,10,16,29));
+        TextView heading = text("GOLDFINCH • DEMO MODE",12,Color.rgb(80,210,170)); heading.setTypeface(null,1); panel.addView(heading);
+        TextView rules = text("Trade defaults\nLot size: 0.01\nStop loss: automatic selection\nExit: net floating profit > $0.00\nExecution remains locked until terminal controls are verified.",12,Color.WHITE);
+        LinearLayout.LayoutParams rulesP=new LinearLayout.LayoutParams(-1,-2); rulesP.topMargin=dp(6); panel.addView(rules,rulesP);
+        Button inspect = button("INSPECT MT5 CONTROLS"); LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,dp(42)); ip.topMargin=dp(8); panel.addView(inspect,ip);
+        inspectorReport=text("Waiting for terminal inspection…",10,Color.rgb(185,200,215)); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2); rp.topMargin=dp(6); panel.addView(inspectorReport,rp);
+        inspect.setOnClickListener(v -> webView.evaluateJavascript(inspectorScript(), null));
+        ScrollView scroller=new ScrollView(this); scroller.setFillViewport(false); scroller.addView(panel);
+        shell.addView(scroller,new FrameLayout.LayoutParams(-1,dp(250),android.view.Gravity.TOP));
+        setContentView(shell);
+        webView.loadUrl("https://mt5-demo-web.deriv.com/terminal/chart");
     }
     @Override public void onBackPressed(){if(terminalVisible&&webView!=null&&webView.canGoBack())webView.goBack();else if(terminalVisible)showSetup();else super.onBackPressed();}
 }
