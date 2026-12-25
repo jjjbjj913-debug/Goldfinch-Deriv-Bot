@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private String inspectorScript() {
         return "(function(){try{" +
           "var vis=e=>{var r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};" +
-          "var txt=e=>(e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('title')||'').trim().replace(/\\\\s+/g,' ').slice(0,90);" +
+          "var txt=e=>(e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('title')||'').trim().replace(/\\s+/g,' ').slice(0,90);" +
           "var buttons=Array.from(document.querySelectorAll('button,[role=button],input[type=submit],input[type=button]')).filter(vis).map(txt).filter(Boolean).slice(0,60);" +
           "var inputs=Array.from(document.querySelectorAll('input,select,textarea,[role=combobox]')).filter(vis).map(e=>({tag:e.tagName,type:e.type||'',label:e.getAttribute('aria-label')||e.placeholder||e.name||'',value:e.type==='password'?'[hidden]':(e.value||'').slice(0,40)})).slice(0,60);" +
           "var result={url:location.href,title:document.title,scannedAt:new Date().toISOString(),canvasCount:document.querySelectorAll('canvas').length,buttons:buttons,inputs:inputs,visibleText:(document.body&&document.body.innerText||'').slice(0,3500)};" +
